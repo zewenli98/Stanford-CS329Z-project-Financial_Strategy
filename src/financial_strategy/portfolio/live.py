@@ -21,11 +21,18 @@ from .study import LAB, dump
 
 
 class DollarLedger:
+    _locks_guard = threading.Lock()
+    _path_locks = {}
+
     def __init__(self, path, cap=20.0):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.cap = cap
-        self.thread_lock = threading.RLock()
+        canonical = (
+            str(self.path.resolve()).casefold() if os.name == "nt" else str(self.path.resolve())
+        )
+        with self._locks_guard:
+            self.thread_lock = self._path_locks.setdefault(canonical, threading.RLock())
         if not self.path.exists():
             # The study controller owns initialization before any concurrent API work.
             with self.locked():
@@ -52,7 +59,7 @@ class DollarLedger:
                 try:
                     fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
                     break
-                except FileExistsError:
+                except (FileExistsError, PermissionError):
                     time.sleep(0.025)
             else:
                 raise RuntimeError("ledger lock busy; no API request allowed")
@@ -60,7 +67,14 @@ class DollarLedger:
                 yield
             finally:
                 os.close(fd)
-                lock.unlink()
+                for _ in range(200):
+                    try:
+                        lock.unlink()
+                        break
+                    except PermissionError:
+                        time.sleep(0.025)
+                else:
+                    raise RuntimeError("ledger lock release failed; paid requests remain blocked")
 
     def read(self):
         return json.loads(self.path.read_text(encoding="utf-8"))
@@ -162,15 +176,27 @@ def preflight():
 
 
 class PaidClient:
-    def __init__(self):
-        load_dotenv(Path(os.environ["PORTFOLIO_SOURCE_ROOT"]) / ".env", override=False)
-        self.api_key = os.environ["OPENROUTER_API_KEY"]
-        self.preflight = json.loads((LAB / "provider_preflight.json").read_text(encoding="utf-8"))
+    def __init__(self, lab=None, context=None):
+        self.lab = Path(lab) if lab is not None else LAB
+        self.context = context or {}
+        source_root = os.environ.get("PORTFOLIO_SOURCE_ROOT")
+        if source_root:
+            load_dotenv(Path(source_root) / ".env", override=False)
+        self.api_key = os.environ.get("OPENROUTER_API_KEY")
+        if not self.api_key:
+            raise RuntimeError(
+                "OPENROUTER_API_KEY is required; provide it or PORTFOLIO_SOURCE_ROOT"
+            )
+        self.preflight = json.loads(
+            (self.lab / "provider_preflight.json").read_text(encoding="utf-8")
+        )
         self.model = self.preflight["model"]
-        self.ledger = DollarLedger(LAB / "cost_ledger.json")
-        self.directory = LAB / "model_audit"
+        self.ledger = DollarLedger(
+            self.lab / "cost_ledger.json", cap=float(self.preflight.get("budget_cap_usd", 20.0))
+        )
+        self.directory = self.lab / "model_audit"
         self.directory.mkdir(exist_ok=True)
-        self.cache = LAB / "response_cache"
+        self.cache = self.lab / "response_cache"
         self.cache.mkdir(exist_ok=True)
         self.client = httpx.Client(timeout=90)
 
@@ -194,6 +220,9 @@ class PaidClient:
         cached = self.cache / (h + ".json")
         if cached.exists():
             return json.loads(cached.read_text(encoding="utf-8"))
+        deadline = self.preflight.get("deadline_utc")
+        if deadline and datetime.now(UTC) >= datetime.fromisoformat(deadline):
+            raise RuntimeError("study time limit reached; no new paid request")
         p = self.model["pricing"]
         # Byte-based upper input bound plus generous framing overhead, max output,
         # catalog per-request fee, then 25% reserve cushion. Unknown usage spends bound.
@@ -212,6 +241,7 @@ class PaidClient:
             "hash": h,
             "reservation": reserve,
             "reservation_id": key,
+            "context": self.context,
             "started_at": datetime.now(UTC).isoformat(),
         }
         dump(self.directory / (key + ".json"), audit)
@@ -310,7 +340,7 @@ class PaidClient:
                 "reason": "invalid planner fallback",
             }
 
-    def research(self, question, cutoff):
+    def research(self, question, cutoff, max_turns=7):
         docs = {d.document_id: d for d in question["documents"]}
         read_ids = set()
         facts = []
@@ -375,7 +405,7 @@ class PaidClient:
                 "An event mention is not evidence of a positive or negative future return. "
                 "Categories: earnings, guidance, buyback, dividend, litigation_regulatory. "
                 "Prefer announcements to generic risk boilerplate. Never guess returns or facts. "
-                "You have at most 7 model turns; use finish when done.",
+                f"You have at most {max_turns} model turns; use finish when done.",
             },
             {
                 "role": "user",
@@ -397,7 +427,7 @@ class PaidClient:
             },
         ]
         finished = False
-        for _turn in range(7):
+        for _turn in range(max_turns):
             try:
                 response = self.call(messages, tools=tools)
             except RuntimeError as exc:
@@ -507,7 +537,7 @@ class PaidClient:
                 "calls": calls,
                 "finished": finished,
                 "facts": len(facts),
-                "turn_limit": 7,
+                "turn_limit": max_turns,
             },
         )
 

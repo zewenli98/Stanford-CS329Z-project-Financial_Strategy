@@ -1,9 +1,11 @@
 # Financial Strategy
 
-The new **fixed-universe portfolio optimizer lab** implements decision-sensitive research,
-source-verified event inputs, risk-constrained allocations, and paired experiments.
-Start with [the lab guide](docs/portfolio-optimizer-lab.md) or open
-[the offline experiment report](docs/portfolio-optimizer-lab-report.html).
+The **fixed-universe portfolio manager** now supports persistent time/event triggers,
+agent-selected follow-up conditions, a hard risk-setting floor, and Nasdaq-based return targets.
+Start with [the V2 guide](docs/portfolio-cycle-v2.md) or open
+[the offline per-user volatility report](docs/portfolio-cycle-v2-report.html).
+The [original optimizer lab](docs/portfolio-optimizer-lab.md) and
+[its experiment report](docs/portfolio-optimizer-lab-report.html) remain available.
 The previous range-screening workflows remain available below.
 
 Point-in-time research workflows for ranking US common stocks. The original workflow ranks
