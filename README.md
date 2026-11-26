@@ -1,5 +1,11 @@
 # Financial Strategy
 
+The new **fixed-universe portfolio optimizer lab** implements decision-sensitive research,
+source-verified event inputs, risk-constrained allocations, and paired experiments.
+Start with [the lab guide](docs/portfolio-optimizer-lab.md) or open
+[the offline experiment report](docs/portfolio-optimizer-lab-report.html).
+The previous range-screening workflows remain available below.
+
 Point-in-time research workflows for ranking US common stocks. The original workflow ranks
 expected absolute open-to-close movement. The opt-in `adaptive_range_v1` workflow forecasts
 the regular-session relative range, `(high-low)/low`, using bounded adaptive research.
