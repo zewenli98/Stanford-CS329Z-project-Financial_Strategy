@@ -1,44 +1,44 @@
 {
-  "classified_record_count": 10004,
+  "classified_record_count": 10215,
   "classifier": "deterministic_sec_company_events_v1",
   "documents_modified": 0,
   "event_types_counts": {
-    "buyback": 867,
+    "buyback": 880,
     "cybersecurity": 187,
-    "dividend": 983,
-    "earnings": 6348,
-    "financing": 1335,
-    "guidance": 2360,
-    "litigation_regulatory": 2770,
-    "management_change": 254,
-    "merger_acquisition": 3169,
-    "product": 282
+    "dividend": 990,
+    "earnings": 6501,
+    "financing": 1355,
+    "guidance": 2377,
+    "litigation_regulatory": 2814,
+    "management_change": 259,
+    "merger_acquisition": 3217,
+    "product": 285
   },
-  "multi_label_record_count": 3808,
+  "multi_label_record_count": 3871,
   "network_sources_added": 0,
-  "record_count": 14383,
+  "record_count": 14997,
   "rule_match_counts": {
-    "buyback:buyback": 721,
-    "buyback:share_repurchase": 768,
+    "buyback:buyback": 734,
+    "buyback:share_repurchase": 781,
     "cybersecurity:cyber_incident": 53,
     "cybersecurity:data_breach": 140,
-    "dividend:cash_dividend": 978,
+    "dividend:cash_dividend": 985,
     "dividend:declares_dividend": 11,
-    "earnings:earnings_results": 3765,
-    "earnings:form_10-k": 582,
-    "earnings:form_10-q": 1811,
-    "earnings:reports_results": 1006,
-    "financing:credit": 809,
-    "financing:offering": 636,
+    "earnings:earnings_results": 3848,
+    "earnings:form_10-k": 597,
+    "earnings:form_10-q": 1855,
+    "earnings:reports_results": 1030,
+    "financing:credit": 811,
+    "financing:offering": 654,
     "guidance:forecast_update": 64,
-    "guidance:guidance": 2355,
-    "litigation_regulatory:litigation": 2660,
-    "litigation_regulatory:regulatory": 411,
-    "management_change:appointment": 106,
-    "management_change:departure": 158,
-    "merger_acquisition:acquisition": 2978,
-    "merger_acquisition:merger": 738,
-    "product:product_approval": 282
+    "guidance:guidance": 2372,
+    "litigation_regulatory:litigation": 2701,
+    "litigation_regulatory:regulatory": 414,
+    "management_change:appointment": 108,
+    "management_change:departure": 161,
+    "merger_acquisition:acquisition": 3022,
+    "merger_acquisition:merger": 755,
+    "product:product_approval": 285
   },
   "symbol_coverage": {
     "AAPL": {
@@ -141,6 +141,10 @@
       "classified": 57,
       "unclassified": 12
     },
+    "BNY": {
+      "classified": 67,
+      "unclassified": 268
+    },
     "BRK.B": {
       "classified": 34,
       "unclassified": 21
@@ -204,6 +208,10 @@
     "CMG": {
       "classified": 50,
       "unclassified": 20
+    },
+    "COF": {
+      "classified": 66,
+      "unclassified": 113
     },
     "COIN": {
       "classified": 39,
@@ -353,9 +361,17 @@
       "classified": 41,
       "unclassified": 8
     },
+    "GD": {
+      "classified": 29,
+      "unclassified": 12
+    },
     "GE": {
       "classified": 40,
       "unclassified": 15
+    },
+    "GEV": {
+      "classified": 28,
+      "unclassified": 6
     },
     "GILD": {
       "classified": 52,
@@ -717,6 +733,10 @@
       "classified": 57,
       "unclassified": 42
     },
+    "SNDK": {
+      "classified": 21,
+      "unclassified": 4
+    },
     "SNPS": {
       "classified": 66,
       "unclassified": 14
@@ -854,6 +874,6 @@
     "product",
     "cybersecurity"
   ],
-  "unclassified_record_count": 4379,
+  "unclassified_record_count": 4782,
   "version": 1
 }

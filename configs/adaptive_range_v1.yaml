@@ -136,6 +136,9 @@ agents:
     verifier:
       prompt_version: adaptive_verifier_v1
       max_tokens: 2048
+    sentiment_analysis:
+      prompt_version: adaptive_sentiment_v1
+      max_tokens: 2048
 retry:
   technical_max_retries: 2
   structured_repair_max_retries: 1

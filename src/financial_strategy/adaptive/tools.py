@@ -323,15 +323,18 @@ class OpaqueToolView:
         }
 
     def lead_index(self) -> list[dict]:
-        """Return company filings plus a bounded macro lead set.
+        """Return one recent company filing per name, plus a bounded macro lead set.
 
-        Daily rates and VIX stay searchable in full. The planner only receives the
-        latest print of each macro series and prints inside the news lookback, so
-        three years of daily observations do not overflow the request limit.
+        Search and read still see every filing loaded for this cutoff. The planner
+        only receives the latest company filing per name, the latest print of each
+        macro series, and macro prints inside the news lookback, so a full research
+        pool does not overflow the request limit.
         """
 
         records = [dict(item) for item in self._records.values()]
-        company = [item for item in records if item.get("scope") != "macro"]
+        company = self._latest_company_leads(
+            [item for item in records if item.get("scope") != "macro"]
+        )
         macro = [item for item in records if item.get("scope") == "macro"]
         if not macro:
             return company
@@ -361,6 +364,32 @@ class OpaqueToolView:
                 selected[item["evidence_id"]] = item
         ordered = sorted(selected.values(), key=lambda item: (stamp(item), item["evidence_id"]))
         return [*company, *ordered]
+
+    def _latest_company_leads(self, company: list[dict]) -> list[dict]:
+        """Keep the latest filing at or before the cutoff for each company."""
+
+        latest: dict[str, dict] = {}
+        order: list[str] = []
+        for item in company:
+            seen = datetime.fromisoformat(item["available_at"])
+            if seen.tzinfo is None:
+                seen = seen.replace(tzinfo=self.cutoff.tzinfo)
+            if seen > self.cutoff:
+                continue
+            symbol = str(item.get("symbol") or "")
+            current = latest.get(symbol)
+            if current is None:
+                order.append(symbol)
+                latest[symbol] = item
+                continue
+            current_seen = datetime.fromisoformat(current["available_at"])
+            if current_seen.tzinfo is None:
+                current_seen = current_seen.replace(tzinfo=self.cutoff.tzinfo)
+            if seen > current_seen or (
+                seen == current_seen and item["evidence_id"] > current["evidence_id"]
+            ):
+                latest[symbol] = item
+        return [latest[symbol] for symbol in order]
 
     def source_span(self, evidence_id: str, start: int, end: int) -> dict:
         if evidence_id not in self.documents:

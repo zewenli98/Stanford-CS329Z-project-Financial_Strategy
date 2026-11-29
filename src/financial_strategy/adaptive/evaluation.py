@@ -81,6 +81,13 @@ class AdaptiveEvaluationBody(ConfigModel):
             value <= 0 for value in self.report_top_ks
         ):
             raise ValueError("Reporting cutoffs must be unique positive integers")
+        research_policy_active = any(
+            policy not in {"baseline", "history_only"} for policy in self.policies
+        )
+        if self.session_parallelism > 1 and research_policy_active:
+            raise ValueError(
+                "Research policies use chronological memory; set session_parallelism=1"
+            )
         if any(value <= 0 for value in self.bootstrap_block_sizes) or len(
             self.bootstrap_block_sizes
         ) != len(set(self.bootstrap_block_sizes)):
@@ -676,7 +683,8 @@ def run_adaptive_evaluation(
             "aggregate_budget_usd": body.aggregate_budget_usd,
             "replication_scope": (
                 "Policy/replicate trajectories have isolated memory and replicate-scoped "
-                "response caches; exact requests may share cache only within a replicate."
+                "response caches; sessions are chronological when research policies are active. "
+                "Exact requests may share cache only within a replicate."
             ),
             "label_source": "existing frozen market high/low; no open/close substitution",
             "partial_label_note": (

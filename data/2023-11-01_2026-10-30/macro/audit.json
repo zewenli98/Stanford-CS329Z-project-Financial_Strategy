@@ -36,7 +36,7 @@
   "fallback_calendar_row_count": 4,
   "limitation": "Official release dates are verified, but historical consensus availability is assumed and therefore secondary-analysis only. DGS2, DGS10, and VIXCLS are FRED daily closes: consensus is the prior close, not a survey, and the clock is the New York cash close rather than a recorded publication time.",
   "missing_calendar_rows": [],
-  "primary_eligible_count": 0,
+  "primary_eligible_count": 25,
   "published_snapshot_id": "2023-11-01_2026-10-30",
   "released_event_counts": {
     "cpi_yoy": 39,
@@ -45,8 +45,26 @@
     "fed_rate": 27,
     "nonfarm_payrolls": 39,
     "unemployment": 39,
-    "vixcls": 796
+    "vixcls": 796,
+    "fed_statement": 25
   },
   "secondary_assumed_pit_count": 2630,
-  "version": 1
+  "version": 1,
+  "fomc_statement_documents": {
+    "count": 25,
+    "start_date": "2023-11-01",
+    "end_date": "2026-10-30",
+    "archive_urls": [
+      "https://www.federalreserve.gov/newsevents/pressreleases/2023-press-fomc.htm",
+      "https://www.federalreserve.gov/newsevents/pressreleases/2024-press-fomc.htm",
+      "https://www.federalreserve.gov/newsevents/pressreleases/2025-press-fomc.htm",
+      "https://www.federalreserve.gov/newsevents/pressreleases/2026-press-fomc.htm"
+    ],
+    "event_time_policy": "use the release time stated in each official statement",
+    "retrieved_at": "2026-11-15T23:44:52.526208+00:00",
+    "timestamp_note": "Historical first_seen_at equals the explicit official release time; retrieval occurred later."
+  },
+  "primary_eligible_event_types": {
+    "fed_statement": 25
+  }
 }

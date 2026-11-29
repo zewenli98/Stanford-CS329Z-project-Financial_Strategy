@@ -1,8 +1,8 @@
 {
   "company_event_taxonomy": {
-    "classified_record_count": 10004,
+    "classified_record_count": 10215,
     "classifier": "deterministic_sec_company_events_v1",
-    "multi_label_record_count": 3808,
+    "multi_label_record_count": 3871,
     "taxonomy": [
       "earnings",
       "guidance",
@@ -15,7 +15,7 @@
       "product",
       "cybersecurity"
     ],
-    "unclassified_record_count": 4379,
+    "unclassified_record_count": 4782,
     "version": 1
   },
   "config": {
@@ -63,7 +63,8 @@
     "candidate_evidence_requested": 6047,
     "candidate_source": null,
     "document_evidence_written": 9004,
-    "macro_records_imported": 171
+    "macro_records_imported": 171,
+    "fomc_statements_imported": 25
   },
   "file_sha256": {
     "company/documents/sec_AAPL_000032019323000104.txt": "274cc16a1124c6bac18ce5673e3d2dfb34f9e1c8f324980a650b04e64e5c09ca",
@@ -14449,10 +14450,10 @@
     "company/documents/sec_XYZ_000162828026012254.txt": "9ddcf419cfd799100daafa79515bcffe1f89a51a58c4336b59b84a8d104e8382",
     "company/documents/sec_XYZ_000162828026032200.txt": "7985dafdc9ef181ea8789cc7d115a86b87c63d6057902c568944b5d18db2ad78",
     "company/documents/sec_XYZ_000162828026053368.txt": "9768e7fe64f54292ab5975b30396e1ad99dcaa3f6b24e09a2ba09c4f0139490c",
-    "company/event_classification_audit.json": "79c9b8fc755dec8acb879360184387c6ed254f2be37cc81b5374f4ca363dbf6a",
-    "company/evidence.jsonl": "cf6aa89358f624564de2dae2bf289e855fc76e6bebc3e82dc1be71993508b27c",
+    "company/event_classification_audit.json": "9fc62d2147101c3e47f7e2376940263d35f67b150ac55085df1fb364fe1376c5",
+    "company/evidence.jsonl": "db6abd21af742c1f97da05ec38e02bf97ca2e9e690610c9cb0023bc468024fea",
     "evaluation/labels.parquet": "459d267d366ddd90d7d8e9ed9037ddb3dba2923f4398330e803d878ebfbd9626",
-    "macro/audit.json": "e331c4c57272c83aa916a26877e692b235e775a72b6bf87164e7f3dbad89fbd7",
+    "macro/audit.json": "eb545a803f3ab0381398c13deb4f286c416853b947e6079f0219709ffac11e1d",
     "macro/documents/cpi_yoy_2023-07-12.json": "0d418d7c131496a28ef023305b89d79feff01ba620f36d3dbac19ed13824382e",
     "macro/documents/cpi_yoy_2023-08-10.json": "166c7a6857bf8d02d417e59185c6aff99043b72fe3c241623a98978ed407a809",
     "macro/documents/cpi_yoy_2023-09-13.json": "e24cead02366ed83404fd221b342d40fdb2a22e3d5069dd4062e3d23ff4fd26c",
@@ -14624,24 +14625,49 @@
     "macro/documents/unemployment_2026-08-07.json": "407436260004ff76e200827243163fe6ec93b06a7e394157fcfaae46ba368657",
     "macro/documents/unemployment_2026-09-04.json": "d90e21ef1e5bbe9e70bdb2b6e961e0b1a5c13d12844fa424c68c0299fd245df7",
     "macro/documents/unemployment_2026-10-02.json": "031feeafccdc226ce553d2db81b90dea2daa43ea1338c992d7534773b752d8f0",
-    "macro/events.jsonl": "4b8ba0091be3620fd88e893af7d4323c72225d268d96974aadb1edb7e54a23f4",
+    "macro/events.jsonl": "72e9102c50dca74ab56bb7b685a8013b4fd08b76860bef3bda9254aed4ff1c7b",
     "market/corporate_actions.jsonl": "ac19335d2bb57b55b6b934beb6221280313639fb1015ec5da0784a2681a3382d",
-    "market/daily_bars.parquet": "87438a13157e41274f5312dc2442fac7212097757990120a5c9033ff8f7c1bfc",
+    "market/daily_bars.parquet": "61950511154d1ade42eabfcae5740820b37966071513719b284212e7d027c3ba",
     "quality_report.json": "db5622b8e7e39ba9b3370ed8dec8885b4cc0cdb9562cc6248c85be265f87f6b9",
     "splits.json": "555a00e474d615cfbee2b665f27a6b9912ff55213654c29e26f26ebe1881883b",
     "universe/exclusions.json": "3fda6157f7bde9099827c858f2081bf3d89c13d4f04f7ddfd7d5d0c3f852935d",
-    "universe/symbols.json": "0a212d356d1dae83d5abac933882ae1918f40b780a791564fb62e13570e059e2"
+    "universe/symbols.json": "0c3435e32dc84ed3958b20b60f7994f46d750c7dbf51d2f710196bed5782470d",
+    "macro/documents/fomc_statement_2023-11-01.txt": "c688e09b8a1cce632c7192854f38c8e07bfb929e593c82f43e8c53aff3568c49",
+    "macro/documents/fomc_statement_2023-12-13.txt": "dbaf8f24e060bec583ad61ad91b4f8c9fc32761f120baaf141a8c892fbc14c74",
+    "macro/documents/fomc_statement_2024-01-31.txt": "83012568d5b74b1ba0eefb35bc637e11cb7b1ea84c71feaef580de3eb5591ec3",
+    "macro/documents/fomc_statement_2024-03-20.txt": "b6c6b0d039cf88f8d059c124c4c82cfa8dd59c05b4732936667b858cc4bd0e9d",
+    "macro/documents/fomc_statement_2024-05-01.txt": "e782b84eb16765f248fc77004d4fc48fe4b11d23085c17154cc173257dcdd8fc",
+    "macro/documents/fomc_statement_2024-06-12.txt": "aa35b245f4ab5ebbe81f539c53aad84957272c793b65edbf1ed2f432566e0bf2",
+    "macro/documents/fomc_statement_2024-07-31.txt": "498162b58a3bb9d432af194f76f3555d4518618a01b39332d959acc25ba88dd6",
+    "macro/documents/fomc_statement_2024-09-18.txt": "c997618062af16b35da04167fb361ebc9f1cd776d810ce25ff9d4b30e25e6254",
+    "macro/documents/fomc_statement_2024-11-07.txt": "bdfb8dc91967c5f61cd9446f167dc8a2fd4dd781a085f8f3e9dcfb712dc0ac20",
+    "macro/documents/fomc_statement_2024-12-18.txt": "954743765b54e08c873bea10e0f380c36c47f4308e46d6c6e4d4091057520fd2",
+    "macro/documents/fomc_statement_2025-01-29.txt": "5f70cded20c6963549f1bc410f531c15fad3b8b216819fe6225f305f120c84f6",
+    "macro/documents/fomc_statement_2025-03-19.txt": "1675e0e63a4e32a5ade0a211b55024a6af4d59f9ee18dc58f0f3468382d44550",
+    "macro/documents/fomc_statement_2025-05-07.txt": "66d19613dc7651aa741554f3c3a470967d4933d70c6421140f35e845c0e5a8c2",
+    "macro/documents/fomc_statement_2025-06-18.txt": "bfa63549f4cdbfd9b7798d8d0c1e184be2d573bf7654f39373fb195b45c507d0",
+    "macro/documents/fomc_statement_2025-07-30.txt": "ede341c6be926b248640f9dec86b57df960f18a1967418a4b664fb12d13fb33c",
+    "macro/documents/fomc_statement_2025-09-17.txt": "fa62846c8c62b059bae063e6bfe2de5b707dbac41da2bb00efe0c89009a88cd0",
+    "macro/documents/fomc_statement_2025-10-29.txt": "2926a05b73d09553d5c72cfac7d26a13c328eec68ded72a30d9a3828448a2e73",
+    "macro/documents/fomc_statement_2025-12-10.txt": "c0a557991fae0de2fcd616d6e6e0a557c286b617b8903292509d57a64903d726",
+    "macro/documents/fomc_statement_2026-01-28.txt": "6c934b8df7e11373df040060e6b9829398bd806097e829b7ef73402a40a3bf93",
+    "macro/documents/fomc_statement_2026-03-18.txt": "4f47a9c7e426058892fb770e4674a8ca6a3b74a2c5d07c8347bb48a8c90580d6",
+    "macro/documents/fomc_statement_2026-04-29.txt": "762035259689bbb7f7a52d4c960abb10df13cbe0c4397994e1c6baeaa30a36a9",
+    "macro/documents/fomc_statement_2026-06-17.txt": "b5fa3ef39a1449b769240c8ae9db3c483644e711e804e9bd9f71997bdfdf094b",
+    "macro/documents/fomc_statement_2026-07-29.txt": "f8afb33b441573d8ed7bc441251af6132369b0b46c5f47b0ed44c0e3136d2117",
+    "macro/documents/fomc_statement_2026-09-16.txt": "fa221fb483a36b0159fe4cce55f140cab215e9f4fe022730b55a2052844fb47f",
+    "macro/documents/fomc_statement_2026-10-28.txt": "1e3afe111cf3a857d58a6e57a4661a748fbd7683aa5a821a8c5ecd47d83b36a3"
   },
   "macro_backfill": {
     "collection_end": "2026-10-30",
     "collection_start": "2023-07-01",
     "distinct_release_sessions": 860,
-    "document_count": 171,
+    "document_count": 196,
     "evaluation_start": "2023-11-01",
     "fallback_actual_override_count": 2,
     "fallback_calendar_row_count": 4,
     "missing_calendar_row_count": 0,
-    "record_count": 2630,
+    "record_count": 2655,
     "daily_close_record_count": 2459
   },
   "quality": {
@@ -14660,7 +14686,10 @@
     "Current-constituent universe can contain survivorship bias.",
     "yfinance historical availability is public research data, not strict PIT.",
     "SEC acceptance timestamps are authoritative; first_seen_at is reconstructed.",
-    "Official macro records without verifiable historical availability are excluded."
+    "FOMC statement first-seen times use explicit official release times; archived retrieval occurred later. Other reconstructed macro records may use availability assumptions.",
+    "FOMC statement first-seen times use explicit official release times; archived retrieval occurred later. Other reconstructed macro records may use availability assumptions.",
+    "FOMC statement first-seen times use explicit official release times; archived retrieval occurred later. Other reconstructed macro records may use availability assumptions.",
+    "FOMC statement first-seen times use explicit official release times; archived retrieval occurred later. Other reconstructed macro records may use availability assumptions."
   ],
   "version": 2
 }

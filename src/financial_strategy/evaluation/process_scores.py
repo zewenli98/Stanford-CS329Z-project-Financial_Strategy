@@ -13,6 +13,7 @@ from collections import defaultdict as DefaultDict
 from pathlib import Path
 from typing import Any
 
+from financial_strategy.evaluation.procedure_accuracy import score_procedure
 from financial_strategy.retrieval.corrective import scripted_retrieval_judgment
 
 JUDGMENT_FIELDS = ("company_match", "event_match", "sufficient", "action")
@@ -168,11 +169,14 @@ def score_run_process(run_dir: Path) -> dict[str, Any]:
             "semantic_verifier_pass_rate": _rate(semantic_pass, len(cards)),
             "eligible_card_rate": _rate(eligible, len(cards)),
         },
+        "procedure": score_procedure(run_dir),
         "limitations": [
             "Retrieval judgment accuracy is compared with a deterministic metadata oracle, "
             "not human labels.",
             "Question quality and passage-level relevance require an independently labeled "
             "benchmark.",
             "Verifier pass rate measures pipeline acceptance, not independent factual correctness.",
+            "File accuracy checks which archive each role opened or cited. It does not grade "
+            "whether the passage answers the question.",
         ],
     }

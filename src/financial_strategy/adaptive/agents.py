@@ -19,10 +19,13 @@ from financial_strategy.adaptive.models import (
     PlannerOutput,
     RangeForecast,
     ResearchQuestion,
+    SentimentAssessment,
+    SentimentOutput,
     SingleAgentOutput,
     WorkerAction,
 )
 from financial_strategy.adaptive.tools import OpaqueToolView, ResearchToolError, _plain
+from financial_strategy.config import canonical_json
 from financial_strategy.schemas import Verdict, VerificationReport
 
 
@@ -35,6 +38,41 @@ class ResearchResult:
     tool_traces: list[dict] = field(default_factory=list)
     attempts: list[Any] = field(default_factory=list)
     stop_reason: str = "worker_limit"
+
+
+def _compact_observation(item: dict) -> dict:
+    """Keep citation spans and retrieval IDs while dropping repeated source metadata."""
+    result = item.get("result")
+    if not isinstance(result, dict):
+        return item
+    compact = {key: item.get(key) for key in ("step", "tool", "arguments") if key in item}
+    if isinstance(result.get("span"), dict):
+        compact["result"] = {
+            key: result[key]
+            for key in (
+                "evidence_id", "event_id", "scope", "symbol", "available_at",
+                "event_time", "event_type", "event_types", "source_type", "span",
+            )
+            if key in result
+        }
+    elif isinstance(result.get("hits"), list):
+        compact["result"] = {
+            "eligible_count": result.get("eligible_count"),
+            "hits": [
+                {
+                    key: hit[key]
+                    for key in ("evidence_id", "event_id", "scope", "symbol", "title", "document_length",
+                                "available_at", "event_time", "event_type", "source_type",
+                                "match_count", "score")
+                    if key in hit
+                }
+                for hit in result["hits"][:8]
+                if isinstance(hit, dict)
+            ],
+        }
+    else:
+        compact["result"] = result
+    return compact
 
 
 def _numbers(text: str) -> set[str]:
@@ -194,6 +232,72 @@ def verify_card_deterministic(
     return sorted(set(issues))
 
 
+def _planner_pool_payload(payload: dict) -> dict:
+    """Shorten the planner request when the research pool is large.
+
+    Discovery still visits every company. The planner only needs one row per
+    company and one lead id, so two hundred names fit in the request limit.
+    """
+
+    context = payload["context"]
+    companies = []
+    for company in context.get("companies", []):
+        features = company.get("features") if isinstance(company.get("features"), dict) else {}
+        companies.append(
+            {
+                "symbol": company.get("symbol"),
+                "sector": company.get("sector"),
+                "mean_range_20d": features.get("mean_range_20d"),
+                "latest_range": features.get("latest_range"),
+            }
+        )
+    leads = []
+    for item in payload["lead_index"]:
+        title = item.get("title") or item.get("excerpt") or ""
+        leads.append(
+            {
+                "evidence_id": item.get("evidence_id"),
+                "event_id": item.get("event_id"),
+                "symbol": item.get("symbol"),
+                "event_type": item.get("event_type"),
+                "available_at": item.get("available_at"),
+                "title": str(title)[:120],
+            }
+        )
+    forecasts = [
+        {
+            "symbol": item["symbol"],
+            "baseline_range": item["baseline_range"],
+            "predicted_range": item["predicted_range"],
+        }
+        for item in payload["forecasts"]
+    ]
+    return {
+        **payload,
+        "context": {**context, "companies": companies},
+        "lead_index": leads,
+        "forecasts": forecasts,
+    }
+
+
+def _range_sentiment(symbol: str, card_ids: set[str], sentiments, cards_by_id) -> float | None:
+    """Confidence-weighted mean range score for this symbol's newly cited cards."""
+
+    if not sentiments:
+        return None
+    by_card = {item.card_id: item for item in sentiments}
+    weighted = []
+    for card_id in card_ids:
+        assessment = by_card.get(card_id)
+        card = cards_by_id.get(card_id)
+        if assessment is None or card is None or symbol not in card.symbols:
+            continue
+        weighted.append(assessment.range_impact * (1.0 - assessment.uncertainty))
+    if not weighted:
+        return None
+    return sum(weighted) / len(weighted)
+
+
 class ResearchAgentSuite:
     def __init__(
         self,
@@ -213,6 +317,8 @@ class ResearchAgentSuite:
         self.forecast_attempts: list[Any] = []
         self.forecast_issues: list[dict] = []
         self.forecast_adjustments: list[dict] = []
+        self.sentiment_assessments: list[SentimentAssessment] = []
+        self._sentiment_by_card: dict[str, SentimentAssessment] = {}
 
     def _limit(self, key: str, default: int) -> int:
         if isinstance(self.limits, dict):
@@ -246,6 +352,11 @@ class ResearchAgentSuite:
         )
         if "instructions" in payload:
             visible["instructions"] = payload["instructions"]
+        max_bytes = self._limit("max_input_bytes", 120000)
+        if len(canonical_json(visible)) > max_bytes and isinstance(visible.get("observations"), list):
+            visible["observations"] = [_compact_observation(item) for item in visible["observations"]]
+        if len(canonical_json(visible)) > max_bytes and isinstance(visible.get("accepted_memory_cards"), list):
+            visible["accepted_memory_cards"] = visible["accepted_memory_cards"][-8:]
         result = self.client.generate(role, visible, schema, attempt_type=attempt_type)
         attempts.append(result)
         return schema.model_validate(result.response)
@@ -323,6 +434,8 @@ class ResearchAgentSuite:
                 "Scenario probabilities and impacts are subjective planning assumptions, "
                 "not verified future outcomes. Explain uncertainty remaining after open."
             )
+        if len(payload["forecasts"]) > 40:
+            payload = _planner_pool_payload(payload)
         output = self._generate("macro_evidence", payload, PlannerOutput, self.plan_attempts)
         questions = []
         discovery_by_symbol = {}
@@ -723,6 +836,7 @@ class ResearchAgentSuite:
         self,
         forecasts: list[RangeForecast] | dict[str, RangeForecast],
         cards: list[InfoCard],
+        sentiments: list[SentimentAssessment] | None = None,
     ) -> list[RangeForecast]:
         current = list(forecasts.values()) if isinstance(forecasts, dict) else list(forecasts)
         by_symbol = {item.symbol: item for item in current}
@@ -761,10 +875,18 @@ class ResearchAgentSuite:
                 "Any update must remain within the configured relative bound around "
                 "baseline_range. Negative news can increase absolute range; assess volatility, "
                 "not price direction. "
+                "Each sentiment assessment carries range_impact from -1 to 1. "
+                "After this revision, the harness multiplies the range by "
+                "1 + max_forecast_relative_change * range_impact * (1 - uncertainty) "
+                "and clamps it to the same baseline bound. "
+                "Do not apply that multiplier yourself. "
+                "A positive score widens the expected range and a negative score narrows it. "
+                "The score is not a price-direction forecast. "
                 "No price target, probability calibration, or trade instruction is requested."
             ),
             "forecasts": [_plain(by_symbol[symbol]) for symbol in affected],
             "accepted_cards": [_plain(card) for card in new_cards],
+            "sentiment_assessments": [_plain(item) for item in (sentiments or [])],
             "max_forecast_relative_change": self._relative_change_limit(),
         }
         output = self._generate("synthesis", payload, ForecastOutput, self.forecast_attempts)
@@ -794,27 +916,98 @@ class ResearchAgentSuite:
             limit = self._relative_change_limit()
             lower = old.baseline_range * (1 - limit)
             upper = old.baseline_range * (1 + limit)
-            forecast.predicted_range = min(upper, max(lower, proposed))
-            self.forecast_adjustments.append(
-                {
-                    "symbol": forecast.symbol,
-                    "baseline_range": old.baseline_range,
-                    "proposed_range": proposed,
-                    "bounded_range": forecast.predicted_range,
-                    "relative_change": (
-                        forecast.predicted_range / old.baseline_range - 1
-                        if old.baseline_range > 0
-                        else 0.0
-                    ),
-                    "was_clamped": proposed != forecast.predicted_range,
-                    "supporting_card_ids": sorted(prior_ids | cited),
-                }
-            )
+            model_range = min(upper, max(lower, proposed))
+            shift = _range_sentiment(forecast.symbol, new_ids, sentiments, accepted_by_id)
+            final_range = model_range
+            if shift:
+                final_range = min(upper, max(lower, model_range * (1 + limit * shift)))
+            forecast.predicted_range = final_range
+            adjustment = {
+                "symbol": forecast.symbol,
+                "baseline_range": old.baseline_range,
+                "proposed_range": proposed,
+                "bounded_range": final_range,
+                "relative_change": (
+                    final_range / old.baseline_range - 1 if old.baseline_range > 0 else 0.0
+                ),
+                "was_clamped": proposed != model_range,
+                "supporting_card_ids": sorted(prior_ids | cited),
+            }
+            if shift is not None:
+                adjustment["sentiment_impact"] = shift
+                adjustment["range_before_sentiment"] = model_range
+                adjustment["max_relative_change"] = limit
+            self.forecast_adjustments.append(adjustment)
             forecast.supporting_card_ids = sorted(prior_ids | cited)
             forecast.revision = old.revision + 1
             forecast.fallback = old.fallback if not new_ids else False
             by_symbol[forecast.symbol] = forecast
         return [by_symbol[item.symbol] for item in current]
+
+    def analyze_sentiment(self, cards: list[InfoCard]) -> list[SentimentAssessment]:
+        """Score accepted passages. range_impact later revises the range forecast."""
+        eligible = [
+            card for card in cards
+            if card.status == "accepted"
+            and card.available_at <= self.view.cutoff
+            and all(span.evidence_id in self.view.evidence_map for span in card.source_spans)
+            and card.card_id not in self._sentiment_by_card
+        ]
+        if not eligible:
+            return [self._sentiment_by_card[card.card_id] for card in cards if card.card_id in self._sentiment_by_card]
+        payload = {
+            "op": "evidence_sentiment",
+            "instructions": (
+                "Analyze only the already accepted, retrieved passages below. Do not search or "
+                "introduce new facts. For company disclosures, classify business_tone; for "
+                "central-bank communications, classify policy_tone as hawkish/dovish/mixed/neutral. "
+                "Use unclear when the text does not support a label. Assess novelty only when the "
+                "provided evidence itself supports comparison; otherwise use unclear. "
+                "Set range_impact from -1 to 1 for the next regular-session (high-low)/low. "
+                "Positive widens the expected range, negative narrows it, and 0 is no range signal. "
+                "This score revises the range forecast. It is not a price-direction forecast. "
+                "Put how unsure that score is in uncertainty. "
+                "Cite only evidence IDs on that card and return one assessment per card."
+            ),
+            "cards": [
+                {
+                    "card_id": card.card_id,
+                    "event_type": card.event_type,
+                    "observations": [text[:500] for text in card.observations[:4]],
+                    "source_passages": [
+                        {
+                            "evidence_id": span.evidence_id,
+                            "quote": span.quote[:2500],
+                        }
+                        for span in card.source_spans[:4]
+                    ],
+                }
+                for card in eligible
+            ],
+        }
+        output = self._generate(
+            "sentiment_analysis", payload, SentimentOutput, self.forecast_attempts
+        )
+        expected = {card.card_id: {span.evidence_id for span in card.source_spans} for card in eligible}
+        result = []
+        for assessment in output.assessments:
+            permitted = expected.get(assessment.card_id)
+            if permitted is None or not assessment.evidence_ids or set(assessment.evidence_ids) - permitted:
+                self.forecast_issues.append(
+                    {"card_id": assessment.card_id, "code": "INVALID_SENTIMENT_CITATION"}
+                )
+                continue
+            self._sentiment_by_card[assessment.card_id] = assessment
+            self.sentiment_assessments.append(assessment)
+            result.append(assessment)
+        missing = set(expected) - {item.card_id for item in result}
+        for card_id in sorted(missing):
+            self.forecast_issues.append({"card_id": card_id, "code": "MISSING_SENTIMENT_ASSESSMENT"})
+        return [
+            self._sentiment_by_card[card.card_id]
+            for card in cards
+            if card.card_id in self._sentiment_by_card
+        ]
 
     def _relative_change_limit(self) -> float:
         if isinstance(self.limits, dict):
@@ -969,4 +1162,22 @@ def deterministic_responder(role: str, payload: dict) -> dict:
                 }
             )
         return {"forecasts": forecasts}
+    if op == "evidence_sentiment":
+        return {
+            "assessments": [
+                {
+                    "card_id": card["card_id"],
+                    "evidence_ids": list(dict.fromkeys(
+                        span["evidence_id"] for span in card["source_passages"]
+                    )),
+                    "business_tone": "unclear",
+                    "policy_tone": "unclear",
+                    "novelty": "unclear",
+                    "range_impact": 0.0,
+                    "uncertainty": 1.0,
+                    "rationale": "Offline fixture does not infer sentiment; abstaining is intentional.",
+                }
+                for card in payload["cards"]
+            ]
+        }
     raise ValueError(f"unsupported adaptive operation for role {role}")

@@ -54,6 +54,12 @@ point-in-time gateway and its documented availability assumptions. Only complete
 eligible bars enter features. Research cannot read future bars or target-day outcomes.
 Yahoo history is already split-adjusted and must not be adjusted again.
 
+The macro snapshot includes 25 official FOMC statement texts dated November 1, 2023 through
+October 28, 2026. Each is a separate `fed_statement` record with `available_at` set to the
+explicit release time on the Federal Reserve page, so an afternoon statement cannot leak into
+a same-day 9:00 a.m. forecast. The source text and source hash are stored under
+`data/2023-11-01_2026-10-30/macro/documents/` and indexed in `macro/events.jsonl`.
+
 These are retrospectively collected sources: declared historical availability is not the
 same as a contemporaneously observed data feed. Yahoo can revise history, and some source
 timestamps rely on conservative assumptions recorded in the snapshot provenance. Passing
@@ -89,6 +95,17 @@ time boundaries, source spans, and duplicates. A semantic verifier evaluates fac
 and unsupported premises. A worker can receive one targeted repair request. A verified
 event does not make its anticipated market impact a verified fact, and finite search
 cannot establish that no significant information exists outside the permitted archive.
+
+When the optional `sentiment_analysis` role is configured, a specialist receives only accepted
+cards and their already-read source passages. It labels business tone separately from
+central-bank policy tone, marks novelty unclear unless supplied evidence supports comparison,
+and cites existing evidence IDs. It also scores `range_impact` from −1 to 1 for the next
+regular-session high-low range. After a cited forecast revision, the harness multiplies the
+range by `1 + max_forecast_relative_change × range_impact × (1 − uncertainty)` and clamps the
+result to that same relative bound. A positive score widens the range and a negative score
+narrows it. The score is not a price-direction forecast, and the specialist still has no
+search tools. `sentiment_assessments.json` records the structured outputs. Configurations
+without this role retain the previous workflow.
 
 After accepted new evidence or a correction, the orchestrator may revise expected ranges.
 Revisions must cite relevant accepted cards, retain the original historical baseline, and
@@ -201,6 +218,10 @@ retries all count toward the model budget. Finalization funds are held before re
 concurrent calls reserve conservative bounds atomically, then settle/refund unused funds.
 Unknown live failure usage is charged at the full bound. Hidden SDK retries are disabled.
 Unbounded or oversized requests and missing live pricing are refused.
+
+Multi-session evaluations with research policies must use `session_parallelism: 1` so accepted
+memory flows chronologically within each policy/replicate arm. Parallel sessions would create
+separate memory stores and would not measure cross-day memory.
 
 To use live inference, change `agents.mode`, configure the provider/credential as for the
 legacy workflow, and supply `adaptive.prices` entries covering `agents.model` and every

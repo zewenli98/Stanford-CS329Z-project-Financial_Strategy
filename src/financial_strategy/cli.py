@@ -41,7 +41,11 @@ def screen(
     config: Annotated[Path, typer.Option(exists=True, readable=True)],
     run_id: Annotated[str | None, typer.Option()] = None,
 ) -> None:
-    """Create one new immutable screening run."""
+    """Run the range node used inside a user's rebalance.
+
+    The ranked file is a risk reference for that decision. It does not choose
+    the user's shares. The user entry is scripts/run_llm_portfolio_rebalance.py.
+    """
 
     run_dir, watchlist = run_screening(config, run_id=run_id)
     typer.echo(json.dumps({"run_dir": str(run_dir), "watchlist": watchlist}, indent=2))
@@ -75,7 +79,7 @@ def evaluate_retrieval(
     labels: Annotated[Path, typer.Option(exists=True, readable=True)],
     traces: Annotated[Path | None, typer.Option(exists=True, readable=True)] = None,
 ) -> None:
-    """Score company, event, sufficiency, and action judgments. Rank stays separate."""
+    """Score retrieval judgments and, when labeled, ranked evidence quality."""
 
     recorded = None if traces is None else load_retrieval_traces(traces)
     report = evaluate_retrieval_labels(load_retrieval_labels(labels), recorded)
@@ -199,3 +203,5 @@ def evaluate_holdout(
             indent=2,
         )
     )
+
+

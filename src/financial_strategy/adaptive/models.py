@@ -102,6 +102,36 @@ class InfoCard(StrictModel):
         return self
 
 
+class SentimentAssessment(StrictModel):
+    """Evidence-grounded language score that can revise the next-session range."""
+
+    card_id: str = Field(min_length=1)
+    evidence_ids: list[str] = Field(min_length=1)
+    business_tone: Literal["positive", "negative", "mixed", "neutral", "unclear"] = "unclear"
+    policy_tone: Literal["hawkish", "dovish", "mixed", "neutral", "unclear"] = "unclear"
+    novelty: Literal["new", "repeated", "unclear"] = "unclear"
+    range_impact: float = Field(default=0.0, ge=-1.0, le=1.0, allow_inf_nan=False)
+    uncertainty: Probability
+    rationale: str = Field(min_length=1, max_length=600)
+
+    @model_validator(mode="after")
+    def unique_evidence(self) -> SentimentAssessment:
+        if len(self.evidence_ids) != len(set(self.evidence_ids)):
+            raise ValueError("sentiment evidence_ids must be unique")
+        return self
+
+
+class SentimentOutput(StrictModel):
+    assessments: list[SentimentAssessment]
+
+    @model_validator(mode="after")
+    def unique_cards(self) -> SentimentOutput:
+        ids = [item.card_id for item in self.assessments]
+        if len(ids) != len(set(ids)):
+            raise ValueError("sentiment assessments must have unique card IDs")
+        return self
+
+
 class RangeForecast(StrictModel):
     symbol: str = Field(min_length=1)
     baseline_range: NonnegativeNumber

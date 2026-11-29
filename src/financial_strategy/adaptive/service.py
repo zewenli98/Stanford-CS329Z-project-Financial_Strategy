@@ -274,9 +274,19 @@ def _execute(
         try:
             if final:
                 with client.using(final_hold):
-                    revised = suite.update_forecasts(current, cards)
+                    sentiments = (
+                        suite.analyze_sentiment(cards)
+                        if "sentiment_analysis" in config.agents.roles
+                        else []
+                    )
+                    revised = suite.update_forecasts(current, cards, sentiments=sentiments)
             else:
-                revised = suite.update_forecasts(current, cards)
+                sentiments = (
+                    suite.analyze_sentiment(cards)
+                    if "sentiment_analysis" in config.agents.roles
+                    else []
+                )
+                revised = suite.update_forecasts(current, cards, sentiments=sentiments)
         except Exception as exc:
             revisions.append(
                 {"error": getattr(exc, "code", "INVALID_FORECAST"), "retained_previous": True}
@@ -320,8 +330,19 @@ def _execute(
         if state["stop_reason"]:
             return state
         means = {f.symbol: f.predicted_range for f in state["forecasts"]}
+        questions = list(pending.values())
+        if config.adaptive.cover_research_pool:
+            uncovered = [
+                question
+                for question in questions
+                if question.discovery
+                and len(question.symbols) == 1
+                and inspected.get(question.symbols[0], 0) == 0
+            ]
+            if uncovered:
+                questions = uncovered
         batch = allocate_batch(
-            list(pending.values()),
+            questions,
             means,
             top_k=task.top_k,
             batch_size=config.adaptive.max_workers,
@@ -459,7 +480,10 @@ def _execute(
 
     if forecasts and policy != "baseline":
         try:
-            final_hold = ledger.reserve(client.bound("synthesis"), label="finalization")
+            finalization_bound = client.bound("synthesis")
+            if "sentiment_analysis" in config.agents.roles:
+                finalization_bound += client.bound("sentiment_analysis")
+            final_hold = ledger.reserve(finalization_bound, label="finalization")
             if policy == "history_only":
                 with client.using(final_hold):
                     forecasts = suite.forecast_history(forecasts)
@@ -532,6 +556,10 @@ def _execute(
     writer.write_jsonl("forecast_revisions.jsonl", revisions)
     writer.write_jsonl("forecast_adjustments.jsonl", suite.forecast_adjustments)
     writer.write_json("forecast_issues.json", suite.forecast_issues)
+    writer.write_json(
+        "sentiment_assessments.json",
+        [item.model_dump(mode="json") for item in suite.sentiment_assessments],
+    )
     writer.write_jsonl("tool_traces.jsonl", sorted(view.trace, key=lambda x: canonical_json(x)))
     writer.write_jsonl("model_attempts.jsonl", client.attempt_log)
     writer.write_jsonl("model_calls.jsonl", client.meter.records)

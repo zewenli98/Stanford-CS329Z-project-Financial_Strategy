@@ -1,45 +1,101 @@
-# Point-in-Time Multi-Agent Volatility Forecasting
+# What this project does
 
-This repository contains the prototype for a multi-agent research system that forecasts
-which U.S. stocks will experience the largest intraday price ranges in the forthcoming
-regular trading session. At 9:00 a.m. New York time, the system ranks an eligible stock
-universe using only information available before that cutoff and publishes a top-10
-watchlist.
+**Research question.** After today's close, how should this one user's shares and cash change, so that tomorrow's portfolio return can beat the S&P 500 by the amount they asked for, and tomorrow's high-low range stays under the cap they can accept?
 
-The research question is whether verified multi-agent research adds forecasting value over
-a frozen quantitative market control. The market model is therefore a no-agent baseline,
-not the main contribution.
+Tomorrow's range is `(high − low) / low`. A prediction of 0.04 means the high is expected to sit about 4% above the low. It is a width, not a bet that the close goes up or down. The user's cap is a limit on that width, so the decision has to look the width up.
 
-## System design
+Two [LangGraph](https://langchain-ai.github.io/langgraph/) graphs do the work. The outer graph is one user on one day: `read_user` → `estimate_range` → `rebalance`. The inner graph runs only inside `estimate_range`. It has three nodes, `plan` → `allocate` → `research`, and `research` loops back to `plan` while budget remains. Four subagents live in that inner graph. A fifth role, sentiment, scores each accepted card, and code applies that score to the range.
 
-The prototype separates the research process into explicit roles:
+```mermaid
+flowchart TD
+    Q["Research question<br/>Change this user's shares and cash<br/>so tomorrow beats the S&P 500 by their return target<br/>and tomorrow's high-low range stays under their cap"]
+    IN["USER INPUT<br/>return target versus the S&P 500<br/>range cap versus the S&P 500<br/>shares already held<br/>cash<br/>results of their earlier days"]
+    Q --> IN
+    IN --> READ
 
-1. **Market control (M)** builds the initial ranking from historical price, volatility, and
-   volume features.
-2. **Orchestrator** proposes dated research questions for candidate stocks.
-3. **Allocator** prioritizes questions that may affect the top-10 decision.
-4. **Research workers** search the frozen company and macro evidence corpus.
-5. **Independent verifier** checks entity identity, publication time, exact quotations, and
-   whether the evidence supports the claimed volatility mechanism.
-6. **Forecast revision** may update a stock only when it cites accepted evidence. Live
-   revisions are code-bounded to 20% above or below M's forecast.
-7. **Fail-closed execution** retains M whenever planning, retrieval, validation, or revision
-   fails.
+    subgraph OUTER["Outer LangGraph — one user, one day"]
+        READ["read_user<br/>Code. No model call.<br/>Holds this user's input."]
+        READ -->|"the same account:<br/>targets, shares, cash, memory"| REB
+        READ -->|"the cap is about tomorrow's range,<br/>so this node has to estimate it"| BASE
 
-The target is the regular-session range `(high - low) / low`. It measures realized
-intraday volatility, not price direction, return, or trading profit.
+        subgraph INNER["estimate_range — inner LangGraph, the S&P 100, once per day"]
+            BASE["plan starts here<br/>Code writes the market baseline:<br/>each stock's average range over the last 20 sessions"]
+            BASE -->|"starting predicted range,<br/>one number per stock"| PLAN
 
-## Prediction designs
+            PLAN["SUBAGENT 1 — Planner<br/>role macro_evidence<br/>LangGraph node: plan<br/>Does not open the filing text"]
+            PLAN -->|"questions<br/>company id, 2 or 3 outcomes,<br/>a probability for each outcome"| ALLOC
 
-- **Prediction A — verified ranking correction:** verified research supplies a signed
-  correction to M's unitless ranking score. A learned residual model is used only after
-  chronological validation; while it is disabled, a bounded direct rule maps verified
-  assessments to score adjustments.
-- **Prediction B — daily direct revision:** the multi-agent system researches current
-  premarket events and directly adjusts M's next-session range forecasts after independent
-  verification.
+            ALLOC["allocate<br/>Code, not a subagent<br/>LangGraph node: allocate<br/>Pays only for questions that fit the day's dollar budget"]
+            ALLOC -->|"one funded question<br/>one assigned company<br/>passages already retrieved"| RES
 
-Both designs are evaluated by paired comparison with the same frozen M control.
+            RES["SUBAGENT 2 — Researcher<br/>role company_evidence<br/>LangGraph node: research<br/>Tools: search, read, features, timeline, cards"]
+            RES -->|"one evidence card<br/>a quote from a filing or release,<br/>plus a guess about tomorrow's range<br/>or an abstention"| VER
+
+            VER["SUBAGENT 3 — Verifier<br/>role verifier<br/>Still inside the research node<br/>The quote must be a span this question already read"]
+            VER -->|"accepted card<br/>or a rejected card, which cannot move a forecast"| SEN
+
+            SEN["Sentiment<br/>role sentiment_analysis<br/>Fifth role, not one of the four subagents<br/>Sees only the accepted card. Does not search."]
+            SEN -->|"range_impact, from -1 to +1<br/>uncertainty, from 0 to 1"| FOR
+
+            FOR["SUBAGENT 4 — Forecaster<br/>role synthesis<br/>May change a range only by citing that accepted card"]
+            FOR -->|"a new predicted range"| APPLY["Code applies the sentiment score<br/>new = range x (1 + 0.20 x impact x (1 - uncertainty))<br/>then keeps it within 20% of the baseline"]
+            APPLY -->|"updated ranges"| RANK["Rank every researched stock<br/>Rank 1 = widest predicted range"]
+            RANK -->|"budget left and a new question"| PLAN
+        end
+
+        RANK -->|"when the loop stops:<br/>rank and predicted range for each researched stock<br/>Rank 1 = widest. The user may hold only these names."| REB
+
+        REB["rebalance<br/>Portfolio model, not one of the four subagents<br/>openai/gpt-5.6-luna, at most 6 tool rounds<br/>Receives the user input plus the ranks<br/>Tools: get_index, screen, get_symbols, submit_portfolios"]
+        REB -->|"at most 5 stock weights<br/>weights sum to at most 1<br/>one name at most 40%<br/>the rest is cash"| FILL["Code fills the orders at today's close<br/>fractional shares, no fees"]
+        FILL -->|"share counts and cash"| GRADE["Next session, code grades the account<br/>return versus the S&P 500 plus the user's target<br/>range versus the user's cap"]
+    end
+
+    GRADE --> OUT["USER OUTPUT<br/>new share counts<br/>cash left<br/>return target: hit or missed<br/>range cap: hit or missed"]
+    OUT -->|"that output is the next day's memory"| IN
+```
+
+An arrow is the object that moves. The four subagents are the numbered boxes. Sentiment is drawn between the verifier and the forecaster because its score is what the formula multiplies into the range. The portfolio model is outside that graph: it is the `rebalance` node, and it is the only model that sees this user.
+
+| Who | What it is handed | What it hands back |
+|---|---|---|
+| **1. Planner** `macro_evidence` | The starting ranges for the 100 S&P 100 names, one recent filing lead per company, and the money left | Questions. Each question names a masked company, two or three outcomes, and a probability for each. It does not open the filing. The harness also assigns one research pass to every company in the pool. |
+| **2. Researcher** `company_evidence` | One funded question, that company's current range, and the frozen archive. It may read only the assigned company and the shared macro file. | One card: a quote with its character span, and a separate guess about tomorrow's range. Or it abstains. |
+| **3. Verifier** `verifier` | That card, and the spans the researcher already read for this question | Accept, or a list of problems. A card that fails once can be repaired once. A rejected card cannot change a forecast. |
+| **Sentiment** `sentiment_analysis` | Accepted cards only, including the quote already on the card | `range_impact` from −1 (narrower) to +1 (wider), and uncertainty from 0 to 1. Uncertainty 1 means the score does not move the range. This is not a call on whether the price goes up. |
+| **4. Forecaster** `synthesis` | The current ranges of the stocks named on the new cards, those cards, and the sentiment scores | A new range for each stock it can justify with a card. Code then applies `range × (1 + 0.20 × impact × (1 − uncertainty))` and clamps the result to within 20% of the 20-session baseline. |
+| **Portfolio model** | This user's input, and the ranks and predicted ranges for the researched pool. Company ids are masked as `company_0001`. It pages that pool with `get_index`, `screen`, and `get_symbols`. A name outside the pool cannot be bought. | At most five weights and a cash weight. If the submission is unusable, the account keeps yesterday's shares that are still inside the pool. |
+
+The default live config asks the Planner to write those questions. Researcher, verifier, sentiment, and forecaster then run on the funded question. The same-day range used for the user's cap is `(high − low) / low`, the same ratio these agents estimate. The user's return is the next close divided by today's close, minus one, and the grading code computes that after the session. It is not one of the five agents' outputs.
+
+The inner graph runs once per decision day. Every user that day reuses the same ranks. Ten users share one portfolio-model call. If the research fails, the published range stays at the 20-session baseline.
+
+## What one experiment run contains
+
+- **Users.** 50 target profiles: 10 daily return spreads times 5 daily range spreads, both measured against the S&P 500.
+- **Starting accounts.** 10 seed portfolios. Each seed picks one stock from each quintile of trailing range: five names, $100,000 split equally, fractional shares allowed. All 50 profiles that share a seed start from the same shares. After the first day their accounts diverge.
+- **Days.** 3 decision days by default. Each day the 100 S&P 100 names are researched once, and the user may hold only names from that day's forecast. Each seed's 50 users go to the portfolio model in 5 batches of 10. That is 1,500 user-day decisions. The random seed is 329. The daily research budget cap is $80.
+
+The report is `runs/llm_portfolio_rebalance.json`. `watchlist_run_id` points at that day's forecast directory: the full ranking, the predicted ranges, the evidence cards, and the per-step accuracy scores. The script is [run_llm_portfolio_rebalance.py](scripts/run_llm_portfolio_rebalance.py). Parameters and scoring are in [portfolio_rebalance_workflow.md](docs/portfolio_rebalance_workflow.md).
+
+## Run the daily rebalance
+
+From the repository root, with Python 3.12+, `uv`, the local archive `data/2023-11-01_2026-10-30/`, and `OPENROUTER_API_KEY`. The default run calls the live model and researches the S&P 100 names in `universe/sp100_symbols.json`. Alphabet is included once, as `GOOGL`.
+
+```bash
+uv sync
+uv run python scripts/run_llm_portfolio_rebalance.py
+```
+
+Each user's daily holdings, share trades, cash, turnover, and the two target hits are in that JSON file.
+
+## How the range forecast is scored on its own
+
+The user's decision uses the full ranking of the researched pool as a risk reference. The range node is also scored on its own, as a ranking of next-session range. Two research designs are compared with the same frozen market baseline:
+
+- **Prediction A** adds a bounded correction to the baseline's ranking score after a claim has been verified. A learned residual is used only after it passes a chronological check. Until then, the correction is a direct rule on verified non-neutral assessments.
+- **Prediction B** is the LangGraph inside the range node: the five roles read the pre-close archive and revise the baseline range directly, then the sentiment score scales that revision inside the 20% band.
+
+NDCG@10, described further down, asks whether the ten widest predicted ranges were actually the ten widest. That metric judges the forecast. It does not limit which stocks a user may hold.
 
 ## Run the bundled prototype
 
@@ -66,8 +122,8 @@ uv run financial-strategy screen --config configs/adaptive_range_v1.yaml
 
 The command prints a run ID and publishes an immutable run under `runs/`. Inspect:
 
-- `watchlist.json` for the top-10 selection;
-- `range_predictions.json` for baseline and revised range forecasts;
+- `range_predictions.json` for every stock's predicted range, widest first. The user workflow reads this file;
+- `watchlist.json` for the ten widest names, used only to score the forecast;
 - `research_questions.jsonl` and `research_cards.json` for agent research;
 - `rejected_cards.json` for failed verification;
 - `tool_traces.jsonl` and `model_calls.jsonl` for the audit trail;
@@ -176,6 +232,12 @@ data/2023-11-01_2026-10-30/
 data/research100_v1/
 ```
 
+The local macro snapshot includes 25 official FOMC statement texts from November 1, 2023
+through October 28, 2026 under `macro/documents/fomc_statement_*.txt`, with corresponding
+`fed_statement` evidence records. They were collected from the Federal Reserve's annual
+FOMC release archives. Rebuild or verify this corpus with
+`python scripts/backfill_fomc_statements.py`; no API key is required.
+
 Given the parent archive, create the fixed 100-stock subset:
 
 ```bash
@@ -201,9 +263,9 @@ The runner refuses to overwrite an existing receipt to prevent accidental paid r
 Provider, model, concurrency, point-in-time inputs, frozen M weights, and the 20% revision
 bound are defined in `configs/adaptive_range_100_compact_live.yaml`.
 
-## Evaluation
+## Forecast ranking evaluation
 
-The primary ranking metric is NDCG@10. The report also includes:
+NDCG@10 is the forecast's own ranking score: did the ten widest predictions match the ten widest realized ranges? The portfolio experiment trades only from the names researched that day. The report also includes:
 
 - mean realized range among the selected top 10;
 - precision@10 for stocks whose realized range exceeds 4%;
@@ -234,7 +296,8 @@ reports/                  ICLR-style project report and bibliography
 - The evaluator opens target-session highs and lows only after prediction publication.
 - Every accepted claim is tied to a source span and verification decision.
 - Failed agent operations fall back to the quantitative control.
-- The software is a research prototype. It does not place trades or estimate portfolio
-  profitability.
+- The software is a research prototype. It does not place trades. A portfolio allocation
+  is an estimate from trailing prices, not a promise that the return or volatility target
+  will be realized.
 
 For implementation details, see [the adaptive workflow guide](docs/adaptive-range-v1.md).

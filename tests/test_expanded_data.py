@@ -110,12 +110,12 @@ def test_evidence_enrichment_can_replace_its_source_in_place(tmp_path: Path) -> 
     ].to_list() == ["snapshot"]
 
 
-def test_expanded_snapshot_has_complete_200_symbol_panel_and_valid_hashes() -> None:
+def test_expanded_snapshot_has_complete_symbol_panel_and_valid_hashes() -> None:
     dataset = ROOT / "data/2023-11-01_2026-10-30"
     universe = json.loads((dataset / "universe/symbols.json").read_text())
     quality = json.loads((dataset / "quality_report.json").read_text())
     manifest = json.loads((dataset / "manifest.json").read_text())
-    assert len(universe["securities"]) == 200
+    assert len(universe["securities"]) == 205
     assert quality["evaluation_session_count"] == 752
     assert quality["evaluation_bar_count"] == 150_400
     assert quality["evaluation_completeness"] == 1.0

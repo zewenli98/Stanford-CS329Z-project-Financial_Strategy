@@ -44,6 +44,9 @@ class AdaptiveSettings(BaseModel):
     memory_path: Path | None = None
     max_input_bytes: int = Field(default=60000, ge=4000)
     research_candidate_limit: int | None = Field(default=None, ge=1)
+    # When set, each batch reads companies that have not been opened yet,
+    # until every company in the research pool has had one pass.
+    cover_research_pool: bool = False
     compact_research_prompts: bool = False
     research_protocol: Literal["legacy", "guided", "packet"] = "legacy"
     candidate_method: Literal["volatility", "hybrid", "event_uncertainty"] = "volatility"

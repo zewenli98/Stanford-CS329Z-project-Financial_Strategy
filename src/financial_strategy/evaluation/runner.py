@@ -342,6 +342,8 @@ def _process_score_summary(completed_reports: list[dict]) -> dict:
         "model_execution_score": ("model_execution", "score"),
         "retrieval_and_tool_decisions_score": ("retrieval_and_tool_decisions", "score"),
         "evidence_and_verification_score": ("evidence_and_verification", "score"),
+        "procedure_tool_accuracy": ("procedure_accuracy", "tool_accuracy"),
+        "procedure_file_accuracy": ("procedure_accuracy", "file_accuracy"),
     }
     result: dict[str, float | int | None | str] = {
         "score_scale": "0_to_1",

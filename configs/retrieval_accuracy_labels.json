@@ -21,6 +21,7 @@
     "company_match": true,
     "event_match": true,
     "sufficient": true,
+    "relevant_evidence_ids": ["ev_current"],
     "action": "accept"
   },
   {
@@ -45,6 +46,7 @@
     "company_match": true,
     "event_match": false,
     "sufficient": false,
+    "relevant_evidence_ids": [],
     "action": "rewrite"
   },
   {
@@ -69,6 +71,7 @@
     "company_match": true,
     "event_match": false,
     "sufficient": false,
+    "relevant_evidence_ids": [],
     "action": "record_gap"
   },
   {
@@ -93,6 +96,7 @@
     "company_match": false,
     "event_match": false,
     "sufficient": false,
+    "relevant_evidence_ids": [],
     "action": "record_gap"
   }
 ]

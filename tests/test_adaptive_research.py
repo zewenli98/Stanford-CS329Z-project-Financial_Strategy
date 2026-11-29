@@ -15,7 +15,12 @@ from financial_strategy.adaptive.agents import (
     verify_card_deterministic,
 )
 from financial_strategy.adaptive.memory import AcceptedCardMemory
-from financial_strategy.adaptive.models import InfoCard, RangeForecast, ResearchQuestion
+from financial_strategy.adaptive.models import (
+    InfoCard,
+    RangeForecast,
+    ResearchQuestion,
+    SentimentAssessment,
+)
 from financial_strategy.adaptive.tools import OpaqueToolView, ResearchToolError
 from financial_strategy.schemas import EvidenceRecord
 
@@ -298,6 +303,37 @@ def test_forecast_with_cited_card_is_clamped_to_relative_bound():
             "supporting_card_ids": [card.card_id],
         }
     ]
+
+
+def test_sentiment_score_revises_the_range_inside_the_bound():
+    view = view_for()
+    suite = ResearchAgentSuite(
+        LocalClient(), view, limits={"max_forecast_relative_change": 0.2}
+    )
+    forecasts = forecasts_for(view)
+    card = card_for(view)
+    card.status = "accepted"
+    symbol = forecasts[0].symbol
+
+    def score(impact: float, uncertainty: float) -> SentimentAssessment:
+        return SentimentAssessment(
+            card_id=card.card_id,
+            evidence_ids=[card.source_spans[0].evidence_id],
+            range_impact=impact,
+            uncertainty=uncertainty,
+            rationale="The passage changes how wide the next session may trade.",
+        )
+
+    wider = suite.update_forecasts(forecasts, [card], sentiments=[score(1.0, 0.0)])
+    assert wider[0].symbol == symbol
+    assert wider[0].predicted_range == pytest.approx(0.03)
+    assert suite.forecast_adjustments[-1]["sentiment_impact"] == pytest.approx(1.0)
+
+    narrower = suite.update_forecasts(forecasts, [card], sentiments=[score(-1.0, 0.0)])
+    assert narrower[0].predicted_range == pytest.approx(0.02)
+
+    unchanged = suite.update_forecasts(forecasts, [card], sentiments=[score(1.0, 1.0)])
+    assert unchanged[0].predicted_range == pytest.approx(0.025)
 
 
 def test_memory_expiry_append_only_and_no_future_same_day_visibility(tmp_path):

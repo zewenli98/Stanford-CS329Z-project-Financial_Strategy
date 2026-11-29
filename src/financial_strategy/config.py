@@ -243,13 +243,16 @@ class AgentsConfig(ConfigModel):
 
     @model_validator(mode="after")
     def validate_roles(self) -> AgentsConfig:
-        expected = {"macro_evidence", "company_evidence", "synthesis", "verifier"}
-        if set(self.roles) != expected:
-            raise ValueError(f"agents.roles must define exactly {sorted(expected)}")
+        required = {"macro_evidence", "company_evidence", "synthesis", "verifier"}
+        optional = {"sentiment_analysis"}
+        if not required <= set(self.roles) or set(self.roles) - required - optional:
+            raise ValueError(
+                f"agents.roles must define {sorted(required)} and may define {sorted(optional)}"
+            )
         if self.mode == "live" and self.provider == "openrouter":
             invalid = [
                 self.model_for(role)
-                for role in expected
+                for role in set(self.roles) | optional
                 if "/" not in self.model_for(role)
             ]
             if invalid:
@@ -257,7 +260,8 @@ class AgentsConfig(ConfigModel):
         return self
 
     def model_for(self, role: str) -> str:
-        return self.roles[role].model or self.model
+        config = self.roles.get(role)
+        return config.model or self.model if config is not None else self.model
 
 
 class RetrievalConfig(ConfigModel):

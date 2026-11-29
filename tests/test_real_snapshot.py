@@ -104,7 +104,7 @@ def test_expanded_snapshot_has_chronological_train_validation_split() -> None:
     labels = pl.read_parquet(CURRENT_SNAPSHOT / "evaluation/labels.parquet")
     splits = json.loads((CURRENT_SNAPSHOT / "splits.json").read_text())
 
-    assert bars.height == 167_400
+    assert bars.height == 170_994
     assert bars["session"].n_unique() == 837
     assert labels.height == 150_400
     assert labels["session"].n_unique() == 752
@@ -118,7 +118,7 @@ def test_expanded_snapshot_has_complete_macro_backfill() -> None:
     company = read_jsonl(CURRENT_SNAPSHOT / "company/evidence.jsonl")
     macro = read_jsonl(CURRENT_SNAPSHOT / "macro/events.jsonl")
 
-    assert len(company) == 14_383
+    assert len(company) == 14_997
     assert len({item["evidence_id"] for item in company}) == len(company)
     assert all(item["schema_version"] == 1 for item in company)
     taxonomy = {

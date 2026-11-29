@@ -144,7 +144,11 @@ class MeteredClient:
         payload_bytes = len(canonical_json(payload))
         schema_bytes = len(canonical_json(schema.model_json_schema()))
         if payload_bytes > self.config.adaptive.max_input_bytes or schema_bytes > 24576:
-            raise StrategyError("INPUT_LIMIT_EXCEEDED", "bounded request context exceeded")
+            raise StrategyError(
+                "INPUT_LIMIT_EXCEEDED",
+                f"role={role} payload_bytes={payload_bytes} "
+                f"payload_limit={self.config.adaptive.max_input_bytes} schema_bytes={schema_bytes}",
+            )
         parent = getattr(self.context, "parent", None)
         if parent is not None and role == "company_evidence":
             with self.lock:
