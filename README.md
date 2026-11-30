@@ -131,3 +131,9 @@ report, produced with `python -m pytest tests/test_event_analogues.py
 tests/test_portfolio_lab.py tests/test_portfolio_cycle.py
 --junitxml=runs/event_analogue_v1/tests.xml`. Preparation refuses to overwrite an
 existing experiment plan. These scripts do not download data or call paid models.
+
+The real-model continuation is described in
+[the architecture and results report](docs/event-analogue-architecture-and-results.md).
+It adds source-backed event profiles, LLM-directed research tools, numerical
+publication checks, and persistent follow-up watches. Its requests use a separate
+bounded ledger; original and repaired research traces are retained locally.
