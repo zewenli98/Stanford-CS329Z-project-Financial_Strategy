@@ -115,3 +115,19 @@ See [the architecture experiment guide](docs/architecture-experiments.md) for lo
 data preparation, deterministic checks, optional paid comparisons, and audit records.
 The package includes source, tests, configurations, and reproducibility scripts.
 Supply the data separately; keep `.env`, `data/`, `runs/`, and `cache/` local.
+
+## Historical event analogue prototype
+
+See [the analogue design and local results](docs/event-analogue-prototype.html).
+The prototype ranks only temporally eligible cases, aggregates evidence by market
+period, and tests whether an event estimate changes allocation under the existing
+risk and trading constraints. It is a deterministic research-controller probe;
+the richer semantic agent interface is documented but is not deployed.
+
+With the existing frozen portfolio data available, run
+`python scripts/run_event_analogue_probe.py` followed by
+`python scripts/audit_event_analogue_probe.py`. The audit expects the related test
+report, produced with `python -m pytest tests/test_event_analogues.py
+tests/test_portfolio_lab.py tests/test_portfolio_cycle.py
+--junitxml=runs/event_analogue_v1/tests.xml`. Preparation refuses to overwrite an
+existing experiment plan. These scripts do not download data or call paid models.
