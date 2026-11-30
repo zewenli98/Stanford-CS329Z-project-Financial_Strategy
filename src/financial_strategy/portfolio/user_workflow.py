@@ -1,9 +1,15 @@
-"""One rebalance workflow, starting from the user's account.
+"""One user's day: from the user's question back to the user.
 
-Estimating the next session's high-low range is a node in that workflow. The
-node may run the research LangGraph. Its ranking is a risk reference for the
-user's cap. The names the user may trade are chosen later, from stocks that
-have a price on the decision day.
+1. ``read_user``: the user asks for a return above the S&P 500 and a cap on the
+   portfolio's range, starting from their shares and cash.
+2. ``estimate_range``: controlling that risk needs tomorrow's range for each stock,
+   so this node runs the range forecast (mean20, the earnings multiplier, then the
+   four research subagents: researcher, verifier, sentiment, forecaster). The
+   forecast is computed once per day and shared by every user.
+3. ``rebalance``: the portfolio model picks weights for this user's two goals using
+   that forecast. Orders fill at the open; after the close the account is graded on
+   whether the return target and the range cap were met, and that result becomes
+   the user's memory for the next day.
 """
 
 from __future__ import annotations

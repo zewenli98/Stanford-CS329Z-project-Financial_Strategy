@@ -78,6 +78,9 @@ class InfoCard(StrictModel):
     observations: list[str] = Field(min_length=1)
     inferences: list[str] = Field(default_factory=list)
     range_mechanism: str = Field(min_length=1)
+    # The researcher's own estimate of next-session range relative to baseline_range:
+    # 0.3 means 30% wider, -0.2 means 20% narrower. One of four equal-weight votes.
+    range_change: float | None = Field(default=None, ge=-1.0, le=1.0, allow_inf_nan=False)
     source_spans: list[SourceSpan] = Field(min_length=1)
     available_at: datetime
     expires_at: datetime | None = None

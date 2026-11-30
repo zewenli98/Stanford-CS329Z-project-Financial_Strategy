@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import math
+import time
 from datetime import date
 from pathlib import Path
 
@@ -23,35 +24,71 @@ from financial_strategy.portfolio.procedure import (
 
 ROOT = Path(__file__).resolve().parents[1]
 BARS = ROOT / "data/2023-11-01_2026-10-30/market/sp500_ranges.parquet"
-UNIVERSE = ROOT / "configs/portfolio_universe.txt"
+POOL = ROOT / "data/2023-11-01_2026-10-30/universe/sp100_symbols.json"
 MODEL = "openai/gpt-5.6-luna"
 LOOKBACK = 60
 MIN_OBSERVATIONS = 40
 MAX_NAMES = 5
 DAYS = 3
 INDEX_SYMBOLS = {"spx": "^GSPC"}
-# Same bands as the weekly grid, restated per day: return / 5, volatility / sqrt(5).
-RETURN_SPREADS = tuple(
-    value / 5 for value in (-0.02, -0.01, -0.005, -0.002, 0.0, 0.002, 0.005, 0.01, 0.015, 0.02)
+# Two kinds of user, all graded every day against the S&P 500.
+# Cautious users accept trailing the index in exchange for a smaller range than the
+# index: a negative return target always comes with a negative range allowance.
+# Aggressive users ask to beat the index and accept a wider range for it: a positive
+# target always comes with a positive allowance. Mixed signs are excluded: nobody wants
+# a lower return for more risk, and more return for less risk is not a fair ask.
+CAUTIOUS_RETURNS = (-0.004, -0.002, -0.001, -0.0005, -0.0002)
+# Kept small: the index's own daily range is about 1%, so -0.4% still leaves room for
+# low-range stocks plus cash rather than forcing an all-cash book.
+CAUTIOUS_RANGES = (-0.004, -0.002)
+# On the S&P 100 panel (2023-11 to 2026-10) a random five-stock equal-weight book
+# clears +0.05% on about 47% of days and +0.8% on about 15%.
+AGGRESSIVE_RETURNS = (0.0005, 0.001, 0.002, 0.003, 0.004, 0.005, 0.0065, 0.008)
+# Near the 10/25/50/75/90% quantiles of (five-stock book range - index range).
+AGGRESSIVE_RANGES = (0.005, 0.009, 0.013, 0.018, 0.025)
+USER_GROUPS = (
+    ("cautious", CAUTIOUS_RETURNS, CAUTIOUS_RANGES),
+    ("aggressive", AGGRESSIVE_RETURNS, AGGRESSIVE_RANGES),
 )
-VOL_SPREADS = tuple(value / math.sqrt(5) for value in (-0.02, -0.01, 0.0, 0.02, 0.05))
+RETURN_SPREADS = CAUTIOUS_RETURNS + AGGRESSIVE_RETURNS
+VOL_SPREADS = CAUTIOUS_RANGES + AGGRESSIVE_RANGES
 
 
 def user_grid() -> list[dict]:
+    """10 cautious and 40 aggressive users; return and range allowance share a sign."""
+
     users = []
-    number = 1
-    for excess_return in RETURN_SPREADS:
-        for extra_volatility in VOL_SPREADS:
-            users.append(
-                {
-                    "user": number,
-                    "benchmark": "spx",
-                    "excess_return": excess_return,
-                    "extra_volatility": extra_volatility,
-                }
-            )
-            number += 1
+    for group, returns, ranges in USER_GROUPS:
+        for excess_return in returns:
+            for extra_volatility in ranges:
+                if (excess_return > 0) != (extra_volatility > 0) or 0 in (
+                    excess_return,
+                    extra_volatility,
+                ):
+                    raise ValueError("Return target and range allowance must share a sign")
+                users.append(
+                    {
+                        "user": len(users) + 1,
+                        "group": group,
+                        "benchmark": "spx",
+                        "excess_return": excess_return,
+                        "extra_volatility": extra_volatility,
+                    }
+                )
     return users
+
+
+def pool_symbols() -> set[str]:
+    """Return the S&P 100 price tickers. Alphabet is included once, as GOOGL."""
+
+    payload = json.loads(POOL.read_text())
+    symbols = {
+        item["symbol"].strip().upper().replace(".", "-")
+        for item in payload["securities"]
+    }
+    if len(symbols) != 100:
+        raise ValueError(f"{POOL} must contain 100 symbols, found {len(symbols)}")
+    return symbols
 
 
 def main() -> None:
@@ -371,33 +408,18 @@ def _ask_model(
                 f"No single stock may exceed {next(iter(caps)):.0%} of portfolio value. "
             )
     tool_plan = (
-        "Call get_index with benchmark spx. Call screen to rank ids by daily_return or "
-        "daily_volatility. Call get_symbols for at most 20 ids. Then call submit_portfolios. "
+        "Start with the user's targets, holdings, cash and history. Choose target weights "
+        "before the next regular session. Orders fill during that session at its typical price, "
+        "(open + high + low + close) / 4. Old holdings earn their return until that fill. "
+        "The user's range is graded on the new weights over the whole session. Use get_index, screen and get_symbols on the S&P 100. Consider "
+        "trailing daily_return and daily_volatility when balancing the user's two targets. "
+        "Then submit the target weights. "
     )
-    selection = "Only hold ids that screen or get_symbols returned."
+    selection = "Only hold ids from the S&P 100 table returned by screen or get_symbols."
     if range_signal:
-        tool_plan = (
-            "Call get_index with benchmark spx. "
-            "The table is this day's research pool. Every id in it was researched and has a "
-            "predicted_range. Hold only ids from this table. "
-            "Call screen by daily_return when looking for return, and by daily_volatility or "
-            "range_rank when checking a name against the user's risk cap. "
-            "On range_rank, descending false lists the widest predicted swings first and "
-            "descending true lists the calmer forecasted names first. "
-            "Call get_symbols for at most 20 ids, including names the user already holds. "
-            "Use offset to read further rows. Then call submit_portfolios. "
-        )
-        selection = (
-            "Begin with each user's return spread, risk spread, current holdings, "
-            "cash, and past outcomes. "
-            "Hold only ids in this research pool that screen or get_symbols returned. "
-            "predicted_range is the forecast of the next session's (high-low)/low. "
-            "range_rank 1 is the widest predicted swing in this pool. "
-            "Compare that expected swing with this user's high-low spread: "
-            "a small or negative spread calls for calmer names, smaller weights, or more cash; "
-            "a larger spread can include wider names when they also serve the return goal. "
-            "A holding that is not in this pool must be sold. "
-            "Trailing daily_return and daily_volatility cover this pool."
+        selection += (
+            " Where available, predicted_range is the next session's expected (high-low)/low. "
+            "range_rank 1 is widest. Consider these signals alongside trailing risk and return."
         )
     prompt = (
         f"As of {session.isoformat()}, {action} "
@@ -412,7 +434,10 @@ def _ask_model(
         "Cash has zero return and zero high-low range. "
         "The return goal is the retrieved index average daily return plus the user's spread. "
         "The range cap is the retrieved index average high-low range plus the user's spread, "
-        f"and it cannot go below zero. {selection}\n"
+        "and it cannot go below zero. Spreads can be negative: a cautious user accepts a return "
+        "below the index's in exchange for a range below the index's, while an aggressive user "
+        "asks to beat the index and allows a wider range. "
+        f"{selection}\n"
         + "\n".join(lines)
     )
     messages: list[dict] = [{"role": "user", "content": prompt}]
@@ -421,14 +446,14 @@ def _ask_model(
     portfolios: list[dict] = []
     submitted = False
     submitted_users: list[int] = []
+    usage = {"requests": 0, "prompt_tokens": 0, "completion_tokens": 0, "cost": 0.0}
     for _round in range(6):
-        response = client.chat.completions.create(
-            model=MODEL,
-            messages=messages,
-            tools=_TOOLS,
-            tool_choice="auto",
-            max_tokens=8000,
-        )
+        response = _create_with_retry(client, messages)
+        usage["requests"] += 1
+        if response.usage is not None:
+            usage["prompt_tokens"] += int(response.usage.prompt_tokens or 0)
+            usage["completion_tokens"] += int(response.usage.completion_tokens or 0)
+            usage["cost"] += float(getattr(response.usage, "cost", None) or 0.0)
         message = response.choices[0].message
         calls = message.tool_calls or []
         if not calls:
@@ -471,7 +496,31 @@ def _ask_model(
         "calls": call_log,
         "submitted": submitted,
         "submitted_users": submitted_users,
+        "usage": usage,
     }
+
+
+def _create_with_retry(client: OpenAI, messages: list[dict], attempts: int = 4):
+    """Retry transient API failures so one bad request does not end a long run."""
+
+    for attempt in range(attempts):
+        try:
+            response = client.chat.completions.create(
+                model=MODEL,
+                messages=messages,
+                tools=_TOOLS,
+                tool_choice="auto",
+                max_tokens=8000,
+                extra_body={"usage": {"include": True}},
+            )
+            if not response.choices:
+                raise RuntimeError("empty model response")
+            return response
+        except Exception:
+            if attempt == attempts - 1:
+                raise
+            time.sleep(5 * 2**attempt)
+    raise AssertionError("unreachable")
 
 
 def _argument_symbols(name: str, arguments: object) -> list[str]:

@@ -1,303 +1,341 @@
-# What this project does
+# Financial Strategy: range-aware daily rebalancing with LLM agents
 
-**Research question.** After today's close, how should this one user's shares and cash change, so that tomorrow's portfolio return can beat the S&P 500 by the amount they asked for, and tomorrow's high-low range stays under the cap they can accept?
+## In one paragraph
 
-Tomorrow's range is `(high − low) / low`. A prediction of 0.04 means the high is expected to sit about 4% above the low. It is a width, not a bet that the close goes up or down. The user's cap is a limit on that width, so the decision has to look the width up.
+Each simulated user holds a small stock portfolio and states two goals for every trading
+day, both relative to the S&P 500: a return target and a cap on the portfolio's intraday
+swing (its range). Cautious users accept a return below the index in exchange for a
+range below the index's. Aggressive users ask to beat the index and allow a wider range. Every morning, before the
+market opens, the system forecasts how wide each S&P 100 stock will swing that day. A
+portfolio LLM then reads one user's goals, holdings and those forecasts and picks new
+weights, which fill during the session at its typical price, (open + high + low + close) / 4.
+After the close, code checks whether both goals were met.
+The project asks one main question and tracks one intermediate one:
 
-Two [LangGraph](https://langchain-ai.github.io/langgraph/) graphs do the work. The outer graph is one user on one day: `read_user` → `estimate_range` → `rebalance`. The inner graph runs only inside `estimate_range`. It has three nodes, `plan` → `allocate` → `research`, and `research` loops back to `plan` while budget remains. Four subagents live in that inner graph. A fifth role, sentiment, scores each accepted card, and code applies that score to the range.
+- **Main (final output): did each user get the return and risk they asked for?** Did
+  the portfolio beat the S&P 500 by the user's target, did its range stay under the
+  user's cap, and how far from each goal did it land? The report compares the portfolio
+  model with the range forecast (B) against the same model without it (A).
+- **Intermediate: how accurate was the range forecast?** This is reported as the
+  accuracy of a middle step. It matters only because it feeds the portfolio decision.
+
+"Range" always means `(high − low) / low` for one regular session. A value of 0.04 means
+the high was about 4% above the low. It measures how wide the day was, not whether the
+price went up.
+
+## From the user, back to the user
 
 ```mermaid
 flowchart TD
-    Q["Research question<br/>Change this user's shares and cash<br/>so tomorrow beats the S&P 500 by their return target<br/>and tomorrow's high-low range stays under their cap"]
-    IN["USER INPUT<br/>return target versus the S&P 500<br/>range cap versus the S&P 500<br/>shares already held<br/>cash<br/>results of their earlier days"]
-    Q --> IN
-    IN --> READ
+    U["1. THE USER ASKS<br/>'Beat the S&P 500 by X% tomorrow,<br/>and keep my portfolio's range under the S&P 500's range + Y%.'<br/>Starting from my shares and cash."]
 
-    subgraph OUTER["Outer LangGraph — one user, one day"]
-        READ["read_user<br/>Code. No model call.<br/>Holds this user's input."]
-        READ -->|"the same account:<br/>targets, shares, cash, memory"| REB
-        READ -->|"the cap is about tomorrow's range,<br/>so this node has to estimate it"| BASE
+    U --> R["2. HOW DO WE CONTROL THIS USER'S RISK?<br/>The range cap is about tomorrow,<br/>so we need tomorrow's range for every stock we might hold."]
 
-        subgraph INNER["estimate_range — inner LangGraph, the S&P 100, once per day"]
-            BASE["plan starts here<br/>Code writes the market baseline:<br/>each stock's average range over the last 20 sessions"]
-            BASE -->|"starting predicted range,<br/>one number per stock"| PLAN
+    R --> F
 
-            PLAN["SUBAGENT 1 — Planner<br/>role macro_evidence<br/>LangGraph node: plan<br/>Does not open the filing text"]
-            PLAN -->|"questions<br/>company id, 2 or 3 outcomes,<br/>a probability for each outcome"| ALLOC
-
-            ALLOC["allocate<br/>Code, not a subagent<br/>LangGraph node: allocate<br/>Pays only for questions that fit the day's dollar budget"]
-            ALLOC -->|"one funded question<br/>one assigned company<br/>passages already retrieved"| RES
-
-            RES["SUBAGENT 2 — Researcher<br/>role company_evidence<br/>LangGraph node: research<br/>Tools: search, read, features, timeline, cards"]
-            RES -->|"one evidence card<br/>a quote from a filing or release,<br/>plus a guess about tomorrow's range<br/>or an abstention"| VER
-
-            VER["SUBAGENT 3 — Verifier<br/>role verifier<br/>Still inside the research node<br/>The quote must be a span this question already read"]
-            VER -->|"accepted card<br/>or a rejected card, which cannot move a forecast"| SEN
-
-            SEN["Sentiment<br/>role sentiment_analysis<br/>Fifth role, not one of the four subagents<br/>Sees only the accepted card. Does not search."]
-            SEN -->|"range_impact, from -1 to +1<br/>uncertainty, from 0 to 1"| FOR
-
-            FOR["SUBAGENT 4 — Forecaster<br/>role synthesis<br/>May change a range only by citing that accepted card"]
-            FOR -->|"a new predicted range"| APPLY["Code applies the sentiment score<br/>new = range x (1 + 0.20 x impact x (1 - uncertainty))<br/>then keeps it within 20% of the baseline"]
-            APPLY -->|"updated ranges"| RANK["Rank every researched stock<br/>Rank 1 = widest predicted range"]
-            RANK -->|"budget left and a new question"| PLAN
+    subgraph F["3. PREDICT TOMORROW'S RANGE (once per day, shared by all users)"]
+        direction TB
+        L1["mean20<br/>each stock's average range over the last 20 sessions"]
+        L2["earnings multiplier<br/>x2.17 if results came out before the open<br/>x1.86 if after the previous close"]
+        subgraph AG["4 research subagents (one pass per company)"]
+            direction TB
+            P2["Researcher<br/>reads filings, returns a quoted evidence card"]
+            P3["Verifier<br/>rejects cards whose quote or facts don't check out"]
+            P4["Sentiment<br/>scores how the card widens or narrows the range"]
+            P5["Forecaster<br/>proposes a new range from accepted cards"]
+            P2 --> P3 --> P4 --> P5
         end
-
-        RANK -->|"when the loop stops:<br/>rank and predicted range for each researched stock<br/>Rank 1 = widest. The user may hold only these names."| REB
-
-        REB["rebalance<br/>Portfolio model, not one of the four subagents<br/>openai/gpt-5.6-luna, at most 6 tool rounds<br/>Receives the user input plus the ranks<br/>Tools: get_index, screen, get_symbols, submit_portfolios"]
-        REB -->|"at most 5 stock weights<br/>weights sum to at most 1<br/>one name at most 40%<br/>the rest is cash"| FILL["Code fills the orders at today's close<br/>fractional shares, no fees"]
-        FILL -->|"share counts and cash"| GRADE["Next session, code grades the account<br/>return versus the S&P 500 plus the user's target<br/>range versus the user's cap"]
+        L1 --> L2 --> AG
+        AG --> OUTF["predicted range and rank for each stock<br/>= starting point x (1 + mean of 3 equal votes)"]
     end
 
-    GRADE --> OUT["USER OUTPUT<br/>new share counts<br/>cash left<br/>return target: hit or missed<br/>range cap: hit or missed"]
-    OUT -->|"that output is the next day's memory"| IN
+    OUTF -.->|"intermediate output"| ACC["Intermediate accuracy:<br/>forecast vs realized range"]
+
+    OUTF --> D["4. DECIDE FOR THIS USER<br/>Portfolio model weighs the return target against the range cap<br/>at most 5 stocks, 40% each, rest cash<br/>(group B sees the forecast, group A does not)"]
+    D --> X["5. TRADE<br/>buys and sells fill during the session<br/>at (open + high + low + close) / 4"]
+    X --> G["6. GRADE THIS USER after the close<br/>return target met? by how much?<br/>range cap met? by how much?"]
+    G -->|"FINAL OUTPUT goes back to the user<br/>and becomes their memory for the next day"| U
 ```
 
-An arrow is the object that moves. The four subagents are the numbered boxes. Sentiment is drawn between the verifier and the forecaster because its score is what the formula multiplies into the range. The portfolio model is outside that graph: it is the `rebalance` node, and it is the only model that sees this user.
+The chain starts with the user's question. Controlling the user's risk requires a view of
+tomorrow's range, and that is the only reason the forecast and its subagents exist. The
+forecast feeds the decision, the decision is graded against the user's two goals, and
+that grade is the final output. The forecast's own accuracy is reported only as an
+intermediate result.
 
-| Who | What it is handed | What it hands back |
+In code, this is the outer LangGraph in
+[user_workflow.py](src/financial_strategy/portfolio/user_workflow.py), with three nodes:
+`read_user` → `estimate_range` → `rebalance`. The research subagents run only inside
+`estimate_range`. Grading happens at the end of `rebalance`.
+
+### One trading day, in time order
+
+- Previous close: the last prices any model sees.
+- 09:00 New York: the research cutoff. Filings up to this moment are visible.
+- Before 09:30: the range forecast, then one portfolio decision per user.
+- During the session: buys and sells fill at the day's typical price,
+  (open + high + low + close) / 4.
+- After the close: each user is graded. Shares, cash and results carry to the next day.
+
+Details:
+
+- Price features (such as the 20-day average range) stop at the previous completed
+  session. The target day's prices are never shown to any model.
+- Evidence (SEC filings, company releases, Fed statements) is visible if it was
+  available by 09:00 on the target day. That way, earnings released after the previous
+  close or before the open are included, and both kinds move the target day.
+- **Trading.** The portfolio model submits target weights, for example 30% AAPL, 25%
+  MSFT, the rest cash. Old holdings are sold and new ones bought at each stock's
+  `(open + high + low + close) / 4` for that day, a stand-in for spreading orders over the
+  session. Fractional shares are allowed and there are no fees. `--fill-price open` fills
+  at the open instead.
+- **Return.** Closing account value ÷ previous closing account value − 1. This includes
+  the old holdings' move up to the fill. The S&P 500's return is also close to close.
+- **Risk.** The portfolio's range is Σ weight × (high − low) / low of each holding, with
+  cash counting as 0, using the weights at the fill. The user's cap is the S&P 500's
+  range that day plus Y%. Because the portfolio is graded on the new weights for the
+  whole session, this is an approximation when orders fill gradually, and summing ranges
+  slightly overstates the true portfolio range.
+
+## Step 1: the range forecast
+
+The forecast is built in three layers. Each layer's output is saved in the run directory
+(`runs/adaptive_<id>/`).
+
+### Layer 1: `mean20`
+
+Each stock's average range over its last 20 sessions. No model, no learned weights.
+
+### Layer 2: earnings multiplier
+
+On the day a company's quarterly results first hit the market, its range is typically
+about twice normal. Earnings are detected from SEC 8-K filings that contain **Item 2.02
+(Results of Operations)**. If such a filing was accepted after the previous close and by
+the 09:00 cutoff, that company's starting forecast becomes:
+
+| Release time (New York) | Day it moves | Starting forecast |
 |---|---|---|
-| **1. Planner** `macro_evidence` | The starting ranges for the 100 S&P 100 names, one recent filing lead per company, and the money left | Questions. Each question names a masked company, two or three outcomes, and a probability for each. It does not open the filing. The harness also assigns one research pass to every company in the pool. |
-| **2. Researcher** `company_evidence` | One funded question, that company's current range, and the frozen archive. It may read only the assigned company and the shared macro file. | One card: a quote with its character span, and a separate guess about tomorrow's range. Or it abstains. |
-| **3. Verifier** `verifier` | That card, and the spans the researcher already read for this question | Accept, or a list of problems. A card that fails once can be repaired once. A rejected card cannot change a forecast. |
-| **Sentiment** `sentiment_analysis` | Accepted cards only, including the quote already on the card | `range_impact` from −1 (narrower) to +1 (wider), and uncertainty from 0 to 1. Uncertainty 1 means the score does not move the range. This is not a call on whether the price goes up. |
-| **4. Forecaster** `synthesis` | The current ranges of the stocks named on the new cards, those cards, and the sentiment scores | A new range for each stock it can justify with a card. Code then applies `range × (1 + 0.20 × impact × (1 − uncertainty))` and clamps the result to within 20% of the 20-session baseline. |
-| **Portfolio model** | This user's input, and the ranks and predicted ranges for the researched pool. Company ids are masked as `company_0001`. It pages that pool with `get_index`, `screen`, and `get_symbols`. A name outside the pool cannot be bought. | At most five weights and a cash weight. If the submission is unusable, the account keeps yesterday's shares that are still inside the pool. |
+| Before the 09:30 open | the same day | `mean20 × 2.17` |
+| After the 16:00 close | the next trading day | `mean20 × 1.86` |
 
-The default live config asks the Planner to write those questions. Researcher, verifier, sentiment, and forecaster then run on the funded question. The same-day range used for the user's cap is `(high − low) / low`, the same ratio these agents estimate. The user's return is the next close divided by today's close, minus one, and the grading code computes that after the session. It is not one of the five agents' outputs.
+The scaled companies are listed in `earnings_adjustments.json`.
 
-The inner graph runs once per decision day. Every user that day reuses the same ranks. Ten users share one portfolio-model call. If the research fails, the published range stays at the 20-session baseline.
+**Where 2.17 and 1.86 come from.** `scripts/label_earnings.py` finds every earnings 8-K
+for the 100 stocks in the archive and records the session each one moves. For every
+release from November 2023 through August 2026 it computes
 
-## What one experiment run contains
-
-- **Users.** 50 target profiles: 10 daily return spreads times 5 daily range spreads, both measured against the S&P 500.
-- **Starting accounts.** 10 seed portfolios. Each seed picks one stock from each quintile of trailing range: five names, $100,000 split equally, fractional shares allowed. All 50 profiles that share a seed start from the same shares. After the first day their accounts diverge.
-- **Days.** 3 decision days by default. Each day the 100 S&P 100 names are researched once, and the user may hold only names from that day's forecast. Each seed's 50 users go to the portfolio model in 5 batches of 10. That is 1,500 user-day decisions. The random seed is 329. The daily research budget cap is $80.
-
-The report is `runs/llm_portfolio_rebalance.json`. `watchlist_run_id` points at that day's forecast directory: the full ranking, the predicted ranges, the evidence cards, and the per-step accuracy scores. The script is [run_llm_portfolio_rebalance.py](scripts/run_llm_portfolio_rebalance.py). Parameters and scoring are in [portfolio_rebalance_workflow.md](docs/portfolio_rebalance_workflow.md).
-
-## Run the daily rebalance
-
-From the repository root, with Python 3.12+, `uv`, the local archive `data/2023-11-01_2026-10-30/`, and `OPENROUTER_API_KEY`. The default run calls the live model and researches the S&P 100 names in `universe/sp100_symbols.json`. Alphabet is included once, as `GOOGL`.
-
-```bash
-uv sync
-uv run python scripts/run_llm_portfolio_rebalance.py
+```
+ratio = realized range on the session it moves ÷ mean20 just before that session
 ```
 
-Each user's daily holdings, share trades, cash, turnover, and the two target hits are in that JSON file.
+and takes the median ratio for each release time:
 
-## How the range forecast is scored on its own
+| Release time | Releases (2023-11 to 2026-08) | Median ratio |
+|---|---|---|
+| Before the open | 577 | **2.17** |
+| After the close | 484 | **1.86** |
 
-The user's decision uses the full ranking of the researched pool as a risk reference. The range node is also scored on its own, as a ranking of next-session range. Two research designs are compared with the same frozen market baseline:
+The cutoff is the end of August because September and October 2026 are the test months.
+The multipliers therefore use no information from the period they are tested on. For
+comparison, the median ratio is about 1.0 on the session before the release and about
+1.2 on the session after it. The median is used rather than the mean because a few huge
+moves would pull the mean up, and the median minimizes typical absolute error.
 
-- **Prediction A** adds a bounded correction to the baseline's ranking score after a claim has been verified. A learned residual is used only after it passes a chronological check. Until then, the correction is a direct rule on verified non-neutral assessments.
-- **Prediction B** is the LangGraph inside the range node: the five roles read the pre-close archive and revise the baseline range directly, then the sentiment score scales that revision inside the 20% band.
+### Layer 3: agent research
 
-NDCG@10, described further down, asks whether the ten widest predicted ranges were actually the ten widest. That metric judges the forecast. It does not limit which stocks a user may hold.
+A LangGraph research graph reads the archived filings and can revise any stock's
+starting forecast, up or down, within ±100%. Every company gets one research pass with
+the same open question: look for evidence that affects tomorrow's range. Four subagents
+handle it:
 
-## Run the bundled prototype
+| Role | Job |
+|---|---|
+| **Researcher** | Reads that company's filings with search and read tools. Returns one evidence card: an exact quoted span plus its estimate of the change in range (`range_change`, from −1 to +1). |
+| **Verifier** | Checks that the quote really appears in what was read and the facts match. A rejected card cannot move a forecast. |
+| **Sentiment** | Scores each accepted card's effect on the range (`range_impact`, from −1 to +1) and its uncertainty. |
+| **Forecaster** | Proposes a new range for each stock, citing accepted cards. |
 
-Requirements:
+The verifier has no vote; it decides which cards exist. The other three vote a relative
+change for each stock that has an accepted card, and the votes count equally:
 
-- Python 3.12+
-- [`uv`](https://docs.astral.sh/uv/)
+```
+new forecast = starting forecast × (1 + mean of the votes), kept within 0 … 2 × starting forecast
+```
 
-Install the project and run the test suite:
+| Vote | Relative change |
+|---|---|
+| Researcher | `range_change` on the card |
+| Sentiment | `range_impact × (1 − uncertainty)` |
+| Forecaster | proposed range ÷ starting forecast − 1 |
+
+A role with nothing to say about a stock is left out of the mean rather than counted as
+zero. Each role is told when layer 2 has already scaled a stock, so it judges only
+whether the results are more or less surprising than a typical report, instead of adding
+the earnings jump again. Every vote is saved in `forecast_adjustments.jsonl`.
+
+An earlier design had a fifth role, a planner, that wrote research questions with
+outcome probabilities and cast its own vote. It never opened the filings, so its vote was
+a guess: on the 22 test days it called the direction right 51% of the time, and dropping
+its vote made the forecast slightly more accurate. Coverage of every company was already
+guaranteed by the harness, so the planner was removed (`use_planner: false`) to save model
+calls. If research
+fails, the forecast falls back to layer 2.
+
+### Intermediate result: forecast accuracy (September–October 2026, the 22 trading days with earnings)
+
+The test covers every September and October session on which at least one of the 100
+stocks had earnings: 5 days in September and 17 in October, 100 stocks per day. The
+table gives the mean absolute error of the forecast against the realized range (lower is
+better):
+
+| | Stock-days | `mean20` | + earnings multiplier | + agent research |
+|---|---|---|---|---|
+| Earnings stocks | 77 | 0.0281 | 0.0149 | **0.0146** |
+| All other stocks | 2,123 | 0.0076 | 0.0076 | 0.0076 |
+| All | 2,200 | 0.0083 | 0.0079 | **0.0079** |
+
+The earnings multiplier cuts the error on earnings stocks by 47%. Agent research on top of
+it helps slightly: of the 41 earnings stocks it moved, 25 got better and 16 got worse,
+and their average error fell by another 2%. That split is not yet statistically
+significant (a sign test gives p ≈ 0.2), so more days are needed. Research costs about
+$0.45 per day. Before the 09:00 cutoff and the multiplier existed (cutoff at the previous close),
+the agents could not see the earnings that moved the target day and never beat `mean20`.
+
+## Step 2: the portfolio experiment
+
+### Users
+
+- **50 users in two groups.** Both goals are graded every day against the S&P 500. A
+  user's return target and range allowance always share a sign:
+
+  | Group | Users | Daily return target vs the S&P 500 | Daily range cap |
+  |---|---|---|---|
+  | Cautious | 10 = 5 × 2 | −0.4%, −0.2%, −0.1%, −0.05%, −0.02% | index range − 0.4% or − 0.2% |
+  | Aggressive | 40 = 8 × 5 | +0.05%, +0.1%, +0.2%, +0.3%, +0.4%, +0.5%, +0.65%, +0.8% | index range + 0.5%, 0.9%, 1.3%, 1.8% or 2.5% |
+
+  A cautious user says "I can trail the market a little, but my portfolio must swing less
+  than the market." An aggressive user says "beat the market, and I accept more swing for
+  it." Mixed signs are excluded: nobody asks for less return with more risk, and more
+  return with less risk is not a fair ask. The cautious allowances are kept small because
+  the index's own daily range is only about 1%. The aggressive allowances are about the
+  10/25/50/75/90% quantiles of a random five-stock portfolio's range minus the index range.
+  Holding cash is allowed; cash earns 0 and has a range of 0.
+- **10 starting portfolios.** Each has five S&P 100 stocks, one from each fifth of
+  trailing range, with $100,000 split equally. All 50 profiles start from the same shares
+  in a given starting portfolio, and their accounts diverge after the first trade.
+- **Rules for the model:** at most five stocks, at most 40% in one stock, the rest in
+  cash. Only the 100 S&P 100 stocks can be held.
+
+### What is compared
+
+Every account is run in parallel under several strategies, all starting from identical
+shares:
+
+| Strategy | What decides | Sees the range forecast? |
+|---|---|---|
+| **B** `llm_with_range` | portfolio LLM | yes: forecast and rank for each stock |
+| **A** `llm_history_only` | the same portfolio LLM | no: price history only |
+| `buy_hold` | rule, no model | keeps the starting shares and never trades |
+
+**B − A** is the main result: what the forecast is worth to the portfolio decision.
+**B − buy_hold** shows whether daily rebalancing helps the user at all compared with
+leaving the starting portfolio alone. Optional strategies can be added with `--arms`:
+`cash` (sell everything and stay in cash), `historical_screen` (a trailing-return rule), `llm_baseline_range` (B0, sees plain
+`mean20` in the forecast columns) and `llm_history_repeat` (A′, a second independent copy
+of A to measure run-to-run noise).
+
+### What the report outputs
+
+The report JSON opens with a `headline` section, in this order:
+
+1. **`user_goals`: the final result**, for each strategy:
+   - `joint_hit_rate`: the share of account-days that met **both** goals, beating the
+     S&P 500 by at least the target **and** keeping the range under the cap;
+   - `return_hit_rate` and `range_hit_rate`: each goal on its own;
+   - `mean_return_gap`: excess return minus target, where positive means beaten;
+   - `mean_range_gap`: cap minus portfolio range, where positive means room left;
+   - `…_shortfall_when_missed`: how far short the account fell on the days it missed.
+   - `user_goals_by_group`: the same numbers for cautious and aggressive users separately.
+2. **`forecast_vs_no_forecast`**: B − A on matching accounts for each of the above, with
+   95% intervals that resample whole trading days. Accounts on the same day share one
+   market, so they are not independent.
+3. **`intermediate_forecast_accuracy`**: the forecast's error against realized ranges,
+   compared with `mean20`.
+
+Every account-day is also stored in full (`strategy_account_days`), with holdings,
+trades, cash and both gaps.
+
+## How to run
+
+Requirements: Python 3.12+, [`uv`](https://docs.astral.sh/uv/), the local archive
+`data/2023-11-01_2026-10-30/`, and `OPENROUTER_API_KEY` in an untracked `.env`.
 
 ```bash
-git clone https://github.com/zewenli98/Stanford-CS329Z-project-Financial_Strategy.git
-cd Stanford-CS329Z-project-Financial_Strategy
 uv sync --extra dev
 uv run pytest
 ```
 
-Run the bundled point-in-time multi-agent prototype. This configuration uses the checked-in
-integration fixture and recorded model responses, so it requires no API key:
+Label earnings dates. This makes no model calls and writes
+`data/2023-11-01_2026-10-30/company/earnings_events.json`. It prints the before, on and
+after ratios above:
 
 ```bash
-uv run financial-strategy screen --config configs/adaptive_range_v1.yaml
+uv run python scripts/label_earnings.py
 ```
 
-The command prints a run ID and publishes an immutable run under `runs/`. Inspect:
-
-- `range_predictions.json` for every stock's predicted range, widest first. The user workflow reads this file;
-- `watchlist.json` for the ten widest names, used only to score the forecast;
-- `research_questions.jsonl` and `research_cards.json` for agent research;
-- `rejected_cards.json` for failed verification;
-- `tool_traces.jsonl` and `model_calls.jsonl` for the audit trail;
-- `manifest.json` and `manifest.json.sha256` for artifact integrity.
-
-Replay the published run without making a live provider call:
+Run the portfolio experiment. The default is 3 trading days; this example runs September
+and October 2026:
 
 ```bash
-uv run financial-strategy replay RUN_ID
+uv run python scripts/run_llm_portfolio_rebalance.py --days 43 --end-session 2026-10-30 --output runs/llm_portfolio_sep_oct.json
 ```
 
-Replace `RUN_ID` with the identifier printed by the screening command.
+Useful flags:
 
-## One-day live demo on Windows
+- `--arms` chooses strategies.
+- `--agent-research earnings` (default) runs agent research only on sessions with an
+  earnings 8-K visible by the cutoff. On other sessions the forecast is the history
+  baseline with no model calls. Pass `all` to research every session.
+- `--workers` sets concurrent portfolio-model conversations (default 8).
+- Each day writes `<output>.checkpoint.pkl`. Rerunning the same command resumes from it.
+- A completed research run with an identical config is reused; `--no-reuse-research`
+  forces a fresh one.
 
-Run both prediction heads with fresh OpenRouter model calls for one session from the
-frozen historical archive. First run `uv sync --extra dev` and restore the local archive
-listed below under **Run the 100-stock research experiment**; the full demo dataset is not
-bundled with GitHub. Run these commands from the repository root:
-
-```powershell
-.\scripts\run_live_demo.ps1 -DryRun
-.\scripts\run_live_demo.ps1
-.\scripts\run_live_demo.ps1 -Date 2026-08-27 -RequireDifferences
-.\scripts\run_live_demo.ps1 -Head A -Date 2026-08-27
-.\scripts\run_live_demo.ps1 -Head B -Date 2026-08-27
-```
-
-If Windows blocks direct script execution, use this form for a fresh live run:
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File ".\scripts\run_live_demo.ps1" -RequireDifferences
-```
-
-Append `-Date 2026-07-31` to choose another archived session. Each invocation starts fresh
-model calls. To rebuild the final comparison from an existing saved run without inference:
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File ".\scripts\run_live_demo.ps1" -ReportRunId YOUR_RUN_ID
-```
-
-Replace `YOUR_RUN_ID` with the launch ID printed by your earlier run. The ground-truth
-column appears automatically in normal runs, regardless of `-RequireDifferences`.
-
-The default session is **2026-08-27**, with **three Head B batches** and both heads.
-Put `OPENROUTER_API_KEY` in an untracked `.env` in this checkout or the shared main
-repository, or pass `-EnvFile C:\path\to\.env` explicitly. Existing environment
-credentials take precedence. Credential files are read without copying their contents.
-The script uses this checkout's `.venv` and `src` code, enables UTF-8, and prepares the 100-stock
-subset when needed. Preparation leaves source data and tracked configurations unchanged
-and skips outcome labels. `-DryRun` checks input coverage and prints the no-agent baseline
-without a provider call or an API key.
-
-`-Head Both` is the default. Head A runs the existing company/macro research,
-verification, and verified-correction ranking workflow. Head B runs adaptive research
-and direct range revision. They share the session, cutoff, data, and frozen market weights.
-The learned ridge model retains its configured promotion status. When it is disabled,
-the bounded direct correction uses verified non-neutral assessments. Distinct filing
-exhibits and retrieved body chunks are preserved. Exact, unique claim/event references
-are normalized to their existing document IDs before deterministic and semantic
-verification, so a separate citation-repair script is not needed. A's unitless scores
-are displayed separately from B's percentage-range forecasts.
-
-The default budget settings are $0.80 for A and $0.80 for B. `-HeadABudgetUsd` controls
-A's existing post-response usage guard; it is not a strict pre-dispatch spending cap.
-`-BudgetUsd` controls B's reserved, configured-price research cap, calculated from the dated
-model prices in `configs/adaptive_range_100_compact_live.yaml`. Adjust research coverage
-with `-MaxBatches`; its default is three. This runs live inference on an archived session; it does
-not fetch today's prices or news. Dates without complete historical inputs stop before
-live inference. A three-minute recording may need edits around model waiting time.
-
-Each invocation uses separate response caches for A and B and a new run ID. It prints
-both top tens, A's market score/residual/final score and verification counts, B's baseline
-and revised ranges, and a side-by-side M/A/B/ground-truth membership table.
-Ground truth ranks the same full prediction universe by realized session (high-low)/low,
-with actual ranges shown as percentages. Target-session bars are opened only after
-published predictions pass integrity checks. Missing high/low coverage is reported
-explicitly rather than displaying a partial universe as the true top ten. A's cost display covers
-successful responses with reported usage; failed/unreported usage may also be billed.
-Full audit files stay under `runs/`. The launch configurations, per-head status and
-summary, and `comparison.csv` stay under `runs/demo_launches/`. The CSV includes A's market
-score and correction and B's baseline and forecast ranges. `summary.json` records changed
-forecasts and whether all three top-ten orders differ. A's run ID has an `a_`
-prefix; B retains the launch run ID. Each head has its own replay command. A failed head
-is labeled and leaves its comparison column empty, while the other head can still finish.
-Reusing a supplied `-RunId` is refused.
-To add ground truth to an existing saved presentation without paid inference, run
-`.\scripts\run_live_demo.ps1 -ReportRunId YOUR_RUN_ID`. This refreshes only
-`comparison.csv` and `ground_truth.json`; published predictions and the original
-summary stay unchanged. New full runs also include ground truth in `summary.json`.
-To rehearse without paid inference, use `-Offline`. Baseline fallback is explicitly
-identified if no live provider response completes.
-
-`-RequireDifferences` validates the demonstration without changing model outputs. It exits
-with code 3 if completed live research does not produce three distinct M/A/B orders;
-the audit is retained. Live model judgments can vary, so August 27's earlier ranking is
-not hardcoded or guaranteed. An unchanged result can still be a valid research outcome.
-
-## Run the 100-stock research experiment
-
-The full historical study uses local datasets that are intentionally excluded from GitHub.
-The expected local paths are:
-
-```text
-data/2023-11-01_2026-10-30/
-data/research100_v1/
-```
-
-The local macro snapshot includes 25 official FOMC statement texts from November 1, 2023
-through October 28, 2026 under `macro/documents/fomc_statement_*.txt`, with corresponding
-`fed_statement` evidence records. They were collected from the Federal Reserve's annual
-FOMC release archives. Rebuild or verify this corpus with
-`python scripts/backfill_fomc_statements.py`; no API key is required.
-
-Given the parent archive, create the fixed 100-stock subset:
+Score saved research forecasts against realized ranges, with no model calls:
 
 ```bash
-uv run python scripts/prepare_research100.py --compact
+uv run python scripts/score_saved_forecasts.py --start 2026-10-01 --end 2026-10-30
 ```
 
-For live Prediction B, create an untracked `.env` file:
+Model, prices, concurrency, the ±100% bound and the earnings multipliers are set in
+`configs/adaptive_range_100_compact_live.yaml`. Detailed parameters are in
+[portfolio_rebalance_workflow.md](docs/portfolio_rebalance_workflow.md) and
+[adaptive-range-v1.md](docs/adaptive-range-v1.md).
 
-```dotenv
-OPENROUTER_API_KEY=your-key
-```
+## Data
 
-Then run the matched 30-session comparison between M and M plus the full multi-agent direct
-revision workflow:
-
-```bash
-uv run python scripts/run_live_range_study.py \
-  configs/adaptive_range_first30_live_evaluation.yaml \
-  --receipt runs/prediction_b_first30/receipt.json
-```
-
-The runner refuses to overwrite an existing receipt to prevent accidental paid reruns.
-Provider, model, concurrency, point-in-time inputs, frozen M weights, and the 20% revision
-bound are defined in `configs/adaptive_range_100_compact_live.yaml`.
-
-## Forecast ranking evaluation
-
-NDCG@10 is the forecast's own ranking score: did the ten widest predictions match the ten widest realized ranges? The portfolio experiment trades only from the names researched that day. The report also includes:
-
-- mean realized range among the selected top 10;
-- precision@10 for stocks whose realized range exceeds 4%;
-- mean absolute forecast error;
-- top-k overlap and regret;
-- accepted and rejected evidence cards;
-- changed forecasts and final forecast revisions;
-- per-session paired differences between the multi-agent arm and M.
-
-Labels are opened only after prediction artifacts are published and hash-verified. Missing
-high/low labels are reported rather than replaced with another target.
+- **Stocks:** the S&P 100 as of 2026-09-21 (`universe/sp100_symbols.json`); Alphabet
+  appears once, as `GOOGL`.
+- **Prices:** daily bars, November 2023 to October 2026.
+- **Company evidence:** about 15,000 SEC filings (8-K, 10-Q, 10-K) and company releases.
+  The EDGAR feed truncates very large filers, so some bank histories start only in 2026.
+- **Macro evidence:** 25 FOMC statements (rebuild with `scripts/backfill_fomc_statements.py`).
 
 ## Repository layout
 
 ```text
-src/financial_strategy/   Core gateway, ranking, agent, verification, and evaluation code
-configs/                  Maintained prototype and research configurations
-scripts/                  Data preparation, training, live evaluation, and audit entry points
-tests/                    Unit tests plus a self-contained integration fixture
-docs/                     Detailed adaptive workflow documentation
-reports/                  ICLR-style project report and bibliography
+src/financial_strategy/   gateway, research agents, earnings detection, portfolio simulation, scoring
+configs/                  research and model configuration
+scripts/                  experiment entry points and data maintenance
+tests/                    unit tests and a self-contained integration fixture
+docs/                     detailed workflow documentation
+reports/                  project report and bibliography
 ```
 
 ## Reproducibility and safety
 
-- `.env`, `.env.*`, `data/`, `runs/`, and `cache/` are ignored and must remain local.
-- The gateway admits only market bars and evidence available before the daily cutoff.
-- The evaluator opens target-session highs and lows only after prediction publication.
-- Every accepted claim is tied to a source span and verification decision.
-- Failed agent operations fall back to the quantitative control.
-- The software is a research prototype. It does not place trades. A portfolio allocation
-  is an estimate from trailing prices, not a promise that the return or volatility target
-  will be realized.
-
-For implementation details, see [the adaptive workflow guide](docs/adaptive-range-v1.md).
+- `.env`, `data/`, `runs/` and `cache/` are git-ignored and stay local.
+- No model sees evidence published after the cutoff or prices from the target day.
+  Realized highs and lows are opened only after a forecast is published and hash-checked.
+- Every accepted research claim is tied to a quoted source span and a verification decision.
+- This is a research prototype. It does not place trades, and no output is investment advice.

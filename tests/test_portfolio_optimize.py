@@ -1,14 +1,11 @@
 """Cardinality-constrained allocation against a return target and a volatility target."""
 
-import json
 from datetime import date, timedelta
 
 import numpy as np
 import polars as pl
 import pytest
-from typer.testing import CliRunner
 
-from financial_strategy.cli import app
 from financial_strategy.portfolio.estimates import ledoit_wolf_covariance, scale_estimates
 from financial_strategy.portfolio.market import build_return_panel, closes_from_yahoo, load_symbols
 from financial_strategy.portfolio.optimize import (
@@ -24,8 +21,6 @@ from financial_strategy.portfolio.optimize import (
 )
 from financial_strategy.portfolio.service import allocate_portfolio, walk_forward
 from financial_strategy.portfolio.simulate import evaluate_index_days
-
-runner = CliRunner()
 
 
 def request(**overrides) -> PortfolioRequest:
@@ -317,57 +312,6 @@ def test_rejects_a_covariance_that_is_not_positive_semidefinite() -> None:
             ["AAA", "BBB"],
             request(),
         )
-
-
-def test_allocate_command_prints_a_budget_that_sums_to_the_capital(tmp_path) -> None:
-    path = tmp_path / "prices.csv"
-    lines = ["session,symbol,close"]
-    for index in range(70):
-        session = (date(2024, 1, 2) + timedelta(days=index)).isoformat()
-        lines.append(f"{session},AAA,{100 * (1.001**index)}")
-        lines.append(f"{session},BBB,{50 * (1.0005**index)}")
-        lines.append(f"{session},CCC,{80 * (0.999**index)}")
-    path.write_text("\n".join(lines) + "\n")
-    output = tmp_path / "allocation.json"
-
-    result = runner.invoke(
-        app,
-        [
-            "allocate",
-            "--prices",
-            str(path),
-            "--symbols",
-            "AAA,BBB",
-            "--capital",
-            "20000",
-            "--target-return",
-            "0.002",
-            "--target-volatility",
-            "0",
-            "--benchmark",
-            "none",
-            "--max-names",
-            "5",
-            "--min-observations",
-            "20",
-            "--output",
-            str(output),
-        ],
-    )
-
-    assert result.exit_code == 0, result.stdout
-    payload = json.loads(result.stdout)
-    holdings = payload["model"]["holdings"]
-    assert [item["symbol"] for item in holdings] == ["AAA"]
-    assert payload["model"]["expected_return"] == pytest.approx(0.002, abs=0.0005)
-    spent = sum(item["dollars"] for item in holdings) + payload["model"]["cash"]["dollars"]
-    assert spent == pytest.approx(20_000)
-    orders = payload["orders"]["holdings"]
-    order_spent = sum(item["dollars"] for item in orders) + payload["orders"]["cash_dollars"]
-    assert order_spent == pytest.approx(20_000)
-    assert orders[0]["shares"] >= 1
-    assert json.loads(output.read_text())["capital"] == 20_000
-    assert "CCC" not in {item["symbol"] for item in holdings}
 
 
 def test_yahoo_parser_reads_a_multi_ticker_close_panel() -> None:

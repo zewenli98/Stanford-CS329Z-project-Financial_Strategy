@@ -8,6 +8,7 @@ inferences. A factual verification pass is not a guarantee about future prices.
 from __future__ import annotations
 
 import hashlib
+import math
 import re
 from dataclasses import dataclass, field
 from datetime import date, datetime
@@ -38,6 +39,14 @@ class ResearchResult:
     tool_traces: list[dict] = field(default_factory=list)
     attempts: list[Any] = field(default_factory=list)
     stop_reason: str = "worker_limit"
+
+
+EARNINGS_BASELINE_NOTE = (
+    "A company whose earnings results came out after the previous close or before this "
+    "open already has the typical earnings-day widening in baseline_range (its forecast "
+    "rationale says so). Do not add that jump again: judge only whether these results are "
+    "more or less surprising than a typical report, and narrow when they are routine. "
+)
 
 
 def _compact_observation(item: dict) -> dict:
@@ -280,24 +289,6 @@ def _planner_pool_payload(payload: dict) -> dict:
     }
 
 
-def _range_sentiment(symbol: str, card_ids: set[str], sentiments, cards_by_id) -> float | None:
-    """Confidence-weighted mean range score for this symbol's newly cited cards."""
-
-    if not sentiments:
-        return None
-    by_card = {item.card_id: item for item in sentiments}
-    weighted = []
-    for card_id in card_ids:
-        assessment = by_card.get(card_id)
-        card = cards_by_id.get(card_id)
-        if assessment is None or card is None or symbol not in card.symbols:
-            continue
-        weighted.append(assessment.range_impact * (1.0 - assessment.uncertainty))
-    if not weighted:
-        return None
-    return sum(weighted) / len(weighted)
-
-
 class ResearchAgentSuite:
     def __init__(
         self,
@@ -319,6 +310,8 @@ class ResearchAgentSuite:
         self.forecast_adjustments: list[dict] = []
         self.sentiment_assessments: list[SentimentAssessment] = []
         self._sentiment_by_card: dict[str, SentimentAssessment] = {}
+        self._questions: dict[str, ResearchQuestion] = {}
+        self._cards: dict[str, InfoCard] = {}
 
     def _limit(self, key: str, default: int) -> int:
         if isinstance(self.limits, dict):
@@ -436,7 +429,11 @@ class ResearchAgentSuite:
             )
         if len(payload["forecasts"]) > 40:
             payload = _planner_pool_payload(payload)
-        output = self._generate("macro_evidence", payload, PlannerOutput, self.plan_attempts)
+        output = (
+            self._generate("macro_evidence", payload, PlannerOutput, self.plan_attempts)
+            if self._limit("use_planner", True)
+            else PlannerOutput(questions=[])
+        )
         questions = []
         discovery_by_symbol = {}
         for question in output.questions:
@@ -477,6 +474,7 @@ class ResearchAgentSuite:
                 discovery.question_id += "_broad"
             used_ids.add(discovery.question_id)
             questions.append(discovery)
+        self._questions.update({question.question_id: question for question in questions})
         return questions
 
     def forecast_history(
@@ -562,6 +560,7 @@ class ResearchAgentSuite:
         *,
         packet=None,
     ) -> ResearchResult:
+        self._questions.setdefault(question.question_id, question)
         result = ResearchResult(question_id=question.question_id)
         values = list(forecasts.values()) if isinstance(forecasts, dict) else forecasts
         max_models = self._limit("max_worker_model_calls", 3)
@@ -589,7 +588,12 @@ class ResearchAgentSuite:
                     "supported facts; inferences and range_mechanism explain uncertain impacts "
                     "on the coming regular-session high-low range. available_at cannot precede "
                     "the latest cited source availability. Never promote lack of archive evidence "
-                    "to proof no significant real-world event exists."
+                    "to proof no significant real-world event exists. Set range_change on the card "
+                    "to your estimate of the coming session's range relative to baseline_range, "
+                    "from -1 to 1 (0.3 is 30% wider, -0.2 is 20% narrower, 0 is no change). "
+                    "Narrowing is as valid as widening: a catalyst that has already been absorbed, "
+                    "a resolved uncertainty, or a quiet calendar supports a negative value. "
+                    + EARNINGS_BASELINE_NOTE
                 ),
                 "question": question.model_dump(mode="json"),
                 "decision_cutoff": self.view.cutoff.isoformat(),
@@ -874,14 +878,17 @@ class ResearchAgentSuite:
                 "observed facts. Leave a forecast unchanged when evidence adds no material signal. "
                 "Any update must remain within the configured relative bound around "
                 "baseline_range. Negative news can increase absolute range; assess volatility, "
-                "not price direction. "
-                "Each sentiment assessment carries range_impact from -1 to 1. "
-                "After this revision, the harness multiplies the range by "
-                "1 + max_forecast_relative_change * range_impact * (1 - uncertainty) "
-                "and clamps it to the same baseline bound. "
-                "Do not apply that multiplier yourself. "
-                "A positive score widens the expected range and a negative score narrows it. "
-                "The score is not a price-direction forecast. "
+                "not price direction. Narrowing is as valid as widening: forecast below "
+                "baseline_range when the evidence shows a catalyst has passed or uncertainty "
+                "has fallen. "
+                + EARNINGS_BASELINE_NOTE
+                + "Your forecast is one equal-weight vote. The harness averages the relative "
+                "change of your forecast with the researcher's range_change on the cited cards, "
+                "the planner's scenario expectation when a planner question supplied one, and "
+                "max_forecast_relative_change * range_impact * (1 - uncertainty) from the "
+                "sentiment assessments, then clamps the result to the baseline bound. "
+                "Do not apply that average yourself. "
+                "The sentiment score is not a price-direction forecast. "
                 "No price target, probability calibration, or trade instruction is requested."
             ),
             "forecasts": [_plain(by_symbol[symbol]) for symbol in affected],
@@ -890,6 +897,10 @@ class ResearchAgentSuite:
             "max_forecast_relative_change": self._relative_change_limit(),
         }
         output = self._generate("synthesis", payload, ForecastOutput, self.forecast_attempts)
+        self._cards.update(accepted_by_id)
+        for assessment in sentiments or []:
+            self._sentiment_by_card[assessment.card_id] = assessment
+        proposals: dict[str, RangeForecast] = {}
         for forecast in output.forecasts:
             old = by_symbol.get(forecast.symbol)
             if old is None or forecast.symbol not in affected:
@@ -911,38 +922,90 @@ class ResearchAgentSuite:
                     {"symbol": forecast.symbol, "code": "UNSUPPORTED_FORECAST_UPDATE"}
                 )
                 continue
-            forecast = forecast.model_copy(deep=True)
-            proposed = forecast.predicted_range
-            limit = self._relative_change_limit()
-            lower = old.baseline_range * (1 - limit)
-            upper = old.baseline_range * (1 + limit)
-            model_range = min(upper, max(lower, proposed))
-            shift = _range_sentiment(forecast.symbol, new_ids, sentiments, accepted_by_id)
-            final_range = model_range
-            if shift:
-                final_range = min(upper, max(lower, model_range * (1 + limit * shift)))
-            forecast.predicted_range = final_range
-            adjustment = {
-                "symbol": forecast.symbol,
-                "baseline_range": old.baseline_range,
-                "proposed_range": proposed,
-                "bounded_range": final_range,
-                "relative_change": (
-                    final_range / old.baseline_range - 1 if old.baseline_range > 0 else 0.0
-                ),
-                "was_clamped": proposed != model_range,
-                "supporting_card_ids": sorted(prior_ids | cited),
+            proposals[forecast.symbol] = forecast
+        limit = self._relative_change_limit()
+        for symbol in affected:
+            old = by_symbol[symbol]
+            base = old.baseline_range
+            if base <= 0:
+                continue
+            new_ids = {
+                card.card_id
+                for card in new_cards
+                if symbol in card.symbols and card.card_id not in old.supporting_card_ids
             }
-            if shift is not None:
-                adjustment["sentiment_impact"] = shift
-                adjustment["range_before_sentiment"] = model_range
-                adjustment["max_relative_change"] = limit
-            self.forecast_adjustments.append(adjustment)
-            forecast.supporting_card_ids = sorted(prior_ids | cited)
+            supporting = sorted(set(old.supporting_card_ids) | new_ids)
+            proposal = proposals.get(symbol)
+            # Omitting a company means the forecaster keeps its current view of it.
+            forecaster_range = proposal.predicted_range if proposal else old.predicted_range
+            votes = self._range_votes(symbol, supporting, forecaster_range, base, limit)
+            if proposal is None and len(votes) == 1:
+                # Nobody but the forecaster's standing view speaks to this company.
+                continue
+            average = sum(votes.values()) / len(votes)
+            change = max(-limit, min(limit, average))
+            final_range = base * (1 + change)
+            forecast = (proposal or old).model_copy(deep=True)
+            forecast.predicted_range = final_range
+            forecast.supporting_card_ids = supporting
             forecast.revision = old.revision + 1
-            forecast.fallback = old.fallback if not new_ids else False
-            by_symbol[forecast.symbol] = forecast
+            forecast.fallback = False
+            self.forecast_adjustments.append(
+                {
+                    "symbol": symbol,
+                    "baseline_range": base,
+                    "proposed_range": forecaster_range,
+                    "bounded_range": final_range,
+                    "relative_change": change,
+                    "votes": votes,
+                    "max_relative_change": limit,
+                    "was_clamped": abs(forecaster_range / base - 1) > limit
+                    or abs(average) > limit,
+                    "supporting_card_ids": supporting,
+                }
+            )
+            by_symbol[symbol] = forecast
         return [by_symbol[item.symbol] for item in current]
+
+    def _range_votes(self, symbol, card_ids, forecaster_range, base, limit) -> dict[str, float]:
+        """Each role's relative change versus baseline_range, weighted equally.
+
+        The verifier has no vote: it decides which cards exist to be voted on. A role
+        with nothing to say about this company (no scenario shift, no range_change,
+        no valid sentiment) is left out of the average rather than counted as zero.
+        """
+
+        def bounded(value):
+            return max(-limit, min(limit, value))
+
+        votes = {"forecaster": bounded(forecaster_range / base - 1)}
+        planner, researcher, sentiment = [], [], []
+        for card_id in card_ids:
+            card = self._cards.get(card_id)
+            if card is None:
+                continue
+            question = self._questions.get(card.question_id)
+            if question and any(symbol in o.log_shifts for o in question.outcomes):
+                expected = math.fsum(
+                    o.probability * math.exp(o.log_shifts.get(symbol, 0.0))
+                    for o in question.outcomes
+                )
+                planner.append(bounded(expected - 1))
+            if card.range_change is not None:
+                researcher.append(bounded(card.range_change))
+            assessment = self._sentiment_by_card.get(card_id)
+            if assessment is not None:
+                sentiment.append(
+                    bounded(limit * assessment.range_impact * (1 - assessment.uncertainty))
+                )
+        for role, values in (
+            ("planner", planner),
+            ("researcher", researcher),
+            ("sentiment", sentiment),
+        ):
+            if values:
+                votes[role] = sum(values) / len(values)
+        return votes
 
     def analyze_sentiment(self, cards: list[InfoCard]) -> list[SentimentAssessment]:
         """Score accepted passages. range_impact later revises the range forecast."""
@@ -965,9 +1028,12 @@ class ResearchAgentSuite:
                 "provided evidence itself supports comparison; otherwise use unclear. "
                 "Set range_impact from -1 to 1 for the next regular-session (high-low)/low. "
                 "Positive widens the expected range, negative narrows it, and 0 is no range signal. "
+                "Use negative values whenever the passage lowers uncertainty, for example "
+                "reaffirmed guidance or an event that has already been priced. "
                 "This score revises the range forecast. It is not a price-direction forecast. "
                 "Put how unsure that score is in uncertainty. "
-                "Cite only evidence IDs on that card and return one assessment per card."
+                "Cite only evidence IDs on that card and return one assessment per card. "
+                + EARNINGS_BASELINE_NOTE
             ),
             "cards": [
                 {

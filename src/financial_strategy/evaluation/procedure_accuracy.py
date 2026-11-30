@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import math
 import re
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -112,6 +113,22 @@ def score_procedure(run_dir: Path) -> dict[str, Any]:
                 )
                 for name in RESEARCH_TOOLS
             ],
+            _retrieved_benchmark(
+                "search_file_hits",
+                "search hit belongs to the assigned company or the macro archive",
+                questions,
+                results,
+                "search",
+                "hits",
+            ),
+            _retrieved_benchmark(
+                "timeline_file_hits",
+                "timeline event belongs to the assigned company or the macro archive",
+                questions,
+                results,
+                "timeline",
+                "events",
+            ),
             _benchmark(
                 "sentiment_score",
                 "range impact in [-1, 1] and uncertainty in [0, 1]",
@@ -139,6 +156,9 @@ def score_procedure(run_dir: Path) -> dict[str, Any]:
             extra["read_after_retrieval"],
             extra["mask_compliance"],
             extra["explicit_stop"],
+            *_baseline_and_rank(run_dir),
+            _research_memory(run_dir, "research_memory_read", "memory_initial.json"),
+            _research_memory(run_dir, "research_memory_write", "research_cards.json"),
         ],
     }
 
@@ -513,6 +533,128 @@ def _score_verifier(
         "correct_file_reads": correct_files,
         "file_accuracy": _rate(correct_files, file_reads),
     }
+
+
+def _retrieved_benchmark(
+    name: str,
+    source: str,
+    questions: dict[str, dict],
+    results: list[dict],
+    tool: str,
+    key: str,
+) -> dict:
+    """Score each file a lookup returned, not only the legality of its arguments."""
+
+    total = correct = 0
+    for result in results:
+        assigned = set(questions.get(str(result.get("question_id", "")), {}).get("symbols") or [])
+        for trace in result.get("tool_traces") or []:
+            if not isinstance(trace, dict) or trace.get("tool") != tool:
+                continue
+            body = trace.get("result") if isinstance(trace.get("result"), dict) else {}
+            rows = body.get(key) or []
+            if not isinstance(rows, list):
+                continue
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                total += 1
+                correct += int(_file_status(row, assigned) in {"correct", "macro"})
+    return _benchmark(name, source, _rate(correct, total), total)
+
+
+def _baseline_and_rank(run_dir: Path) -> list[dict]:
+    """The code baseline and the published widest-first ranking."""
+
+    predictions = _read_json(run_dir / "range_predictions.json", [])
+    baselines = _read_json(run_dir / "baseline_values.json", {})
+    rows = []
+    if isinstance(predictions, list):
+        rows = [row for row in predictions if isinstance(row, dict)]
+    stored = baselines if isinstance(baselines, dict) else {}
+    matched = sum(
+        int(_same(row.get("baseline_range"), stored.get(row.get("symbol"))))
+        for row in rows
+        if isinstance(row.get("symbol"), str)
+    )
+    ranked = [
+        row
+        for row in rows
+        if isinstance(row.get("symbol"), str) and _nonnegative(row.get("predicted_range"))
+    ]
+    expected = sorted(ranked, key=lambda row: (-float(row["predicted_range"]), row["symbol"]))
+    unique = len({row["symbol"] for row in ranked}) == len(ranked)
+    placed = sum(
+        int(unique and got["symbol"] == want["symbol"])
+        for got, want in zip(ranked, expected, strict=True)
+    )
+    return [
+        _benchmark(
+            "baseline_range",
+            "published baseline equals the stored 20-session baseline",
+            _rate(matched, len(rows)),
+            len(rows),
+        ),
+        _benchmark(
+            "rank_order",
+            "rank 1 is the widest predicted range",
+            _rate(placed, len(ranked)),
+            len(ranked),
+        ),
+    ]
+
+
+def _research_memory(run_dir: Path, name: str, filename: str) -> dict:
+    """A stored card is correct when a later read at this cutoff would still return it."""
+
+    source = "accepted card visible at the decision cutoff"
+    cutoff = _cutoff(run_dir)
+    rows = _read_json(run_dir / filename, None)
+    if cutoff is None or not isinstance(rows, list):
+        return _benchmark(name, source, None, 0)
+    cards = [row for row in rows if isinstance(row, dict)]
+    if not cards:
+        return _benchmark(name, source, 1.0, 1)
+    correct = sum(int(_card_visible(card, cutoff)) for card in cards)
+    return _benchmark(name, source, _rate(correct, len(cards)), len(cards))
+
+
+def _cutoff(run_dir: Path) -> datetime | None:
+    task = _read_json(run_dir / "task.json", {})
+    raw = task.get("decision_cutoff") if isinstance(task, dict) else None
+    if not isinstance(raw, str):
+        return None
+    parsed = datetime.fromisoformat(raw)
+    if parsed.tzinfo is None:
+        return None
+    return parsed
+
+
+def _card_visible(card: dict, cutoff: datetime) -> bool:
+    if card.get("status") != "accepted":
+        return False
+    available = _aware(card.get("available_at"))
+    if available is None or available > cutoff:
+        return False
+    expires = _aware(card.get("expires_at"))
+    return expires is None or expires > cutoff
+
+
+def _aware(value: object) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    parsed = datetime.fromisoformat(value)
+    if parsed.tzinfo is None:
+        return None
+    return parsed
+
+
+def _same(left: object, right: object) -> bool:
+    if isinstance(left, bool) or isinstance(right, bool):
+        return False
+    if not isinstance(left, (int, float)) or not isinstance(right, (int, float)):
+        return False
+    return math.isfinite(left) and math.isfinite(right) and abs(float(left) - float(right)) <= 1e-12
 
 
 def _file_status(result: object, assigned: set[str]) -> str:

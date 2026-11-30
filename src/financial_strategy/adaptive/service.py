@@ -33,6 +33,7 @@ from financial_strategy.adaptive.tools import OpaqueToolView
 from financial_strategy.audit import RunWriter
 from financial_strategy.config import canonical_json
 from financial_strategy.data.calendar import TradingCalendar
+from financial_strategy.data.earnings import scale_for_earnings
 from financial_strategy.data.gateway import PointInTimeGateway
 from financial_strategy.data.provenance import verify_snapshot_provenance
 from financial_strategy.data.providers import (
@@ -156,6 +157,28 @@ def _execute(
         config.adaptive.baseline_method,
         config.ranking,
     )
+    earnings_adjustments = []
+    if config.adaptive.earnings_multipliers:
+        calendar = TradingCalendar(config.calendar["name"])
+        previous_close = calendar.session_close(
+            calendar.previous_session(task.target_session)
+        )
+
+        def filing_text(record):
+            if not record.content_path:
+                return None
+            path = writer._path(f"snapshot/company/{record.content_path}")
+            return path.read_text(errors="ignore") if path.is_file() else None
+
+        baselines, earnings_adjustments = scale_for_earnings(
+            baselines,
+            snapshot.company_evidence,
+            previous_close,
+            task.decision_cutoff,
+            config.adaptive.earnings_multipliers,
+            filing_text,
+        )
+    writer.write_json("earnings_adjustments.json", earnings_adjustments)
     limit = config.adaptive.research_candidate_limit
     if limit is not None:
         candidates = select_candidates(
@@ -242,11 +265,19 @@ def _execute(
         )
     view.dispatch({"tool": "search", "arguments": {"scope": "macro", "query": "", "top_n": 8}})
     suite = ResearchAgentSuite(client, view, run_memory, config.adaptive)
+    earnings_notes = {
+        item["symbol"]: (
+            f"baseline_range is the 20-session mean x{item['multiplier']:g}: earnings "
+            f"results released {item['timing'].replace('_', ' ')}."
+        )
+        for item in earnings_adjustments
+    }
     forecasts = [
         RangeForecast(
             symbol=alias,
             baseline_range=baselines[symbol],
             predicted_range=baselines[symbol],
+            rationale=[earnings_notes[symbol]] if symbol in earnings_notes else [],
         )
         for symbol, alias in view.aliases.items()
     ]
@@ -578,15 +609,9 @@ def _execute(
     return watchlist
 
 
-def run_adaptive(
-    config_or_path,
-    *,
-    run_id=None,
-    task_overrides=None,
-    memory=None,
-    _replay_inputs=None,
-    _replay_base=None,
-):
+def effective_config(config_or_path, task_overrides=None) -> AdaptiveConfig:
+    """The exact config ``run_adaptive`` writes to ``config.yaml`` for these overrides."""
+
     config = (
         config_or_path
         if isinstance(config_or_path, AdaptiveConfig)
@@ -597,7 +622,7 @@ def run_adaptive(
         data["task"].update(task_overrides)
         config = AdaptiveConfig.model_validate(data)
     # Exact requests can share within a replicate, never across stochastic replicates.
-    config = config.model_copy(
+    return config.model_copy(
         update={
             "agents": config.agents.model_copy(
                 update={
@@ -607,6 +632,18 @@ def run_adaptive(
             )
         }
     )
+
+
+def run_adaptive(
+    config_or_path,
+    *,
+    run_id=None,
+    task_overrides=None,
+    memory=None,
+    _replay_inputs=None,
+    _replay_base=None,
+):
+    config = effective_config(config_or_path, task_overrides)
     run_id = run_id or f"adaptive_{uuid4().hex[:16]}"
     writer = RunWriter(Path(config.output["runs_path"]), run_id)
     try:

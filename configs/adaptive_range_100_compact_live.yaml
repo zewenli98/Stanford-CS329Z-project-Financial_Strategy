@@ -158,11 +158,14 @@ agents:
       prompt_version: adaptive_sentiment_v1
       max_tokens: 2048
 retry:
-  technical_max_retries: 1
+  # Long multi-day runs must survive short network outages.
+  technical_max_retries: 4
   structured_repair_max_retries: 1
   backoff_seconds:
-  - 1.0
-  - 2.0
+  - 5.0
+  - 15.0
+  - 45.0
+  - 90.0
 revision:
   max_rounds: 2
 output:
@@ -193,9 +196,16 @@ adaptive:
       request_usd: 0.0
   research_candidate_limit: null
   cover_research_pool: true
+  # No planner call: each company gets one discovery question; three roles vote.
+  use_planner: false
   candidate_method: event_uncertainty
-  baseline_method: market_score
-  max_forecast_relative_change: 0.2
+  baseline_method: mean20
+  # Median realized/mean20 on the session an earnings 8-K moves, 2023-11 to 2026-08
+  # (577 before-open and 484 after-close releases; scripts/label_earnings.py).
+  earnings_multipliers:
+    before_open: 2.17
+    after_close: 1.86
+  max_forecast_relative_change: 1.0
   memory_path: null
   compact_research_prompts: true
   research_protocol: guided

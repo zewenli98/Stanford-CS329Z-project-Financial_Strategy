@@ -47,6 +47,9 @@ class AdaptiveSettings(BaseModel):
     # When set, each batch reads companies that have not been opened yet,
     # until every company in the research pool has had one pass.
     cover_research_pool: bool = False
+    # False skips the planner model call: every company gets one harness-written discovery
+    # question, and only researcher, sentiment and forecaster vote.
+    use_planner: bool = True
     compact_research_prompts: bool = False
     research_protocol: Literal["legacy", "guided", "packet"] = "legacy"
     candidate_method: Literal["volatility", "hybrid", "event_uncertainty"] = "volatility"
@@ -54,6 +57,9 @@ class AdaptiveSettings(BaseModel):
         "mean20", "mean5", "mean10", "median20", "ewma10", "market_score"
     ] = "mean20"
     evidence_previous_day_only: bool = False
+    # Baseline multiplier for a company whose earnings 8-K (Item 2.02) lands between the
+    # previous close and the cutoff, keyed by release timing. None leaves the baseline alone.
+    earnings_multipliers: dict[Literal["before_open", "after_close"], float] | None = None
     forecast_blend: float = Field(default=1.0, ge=0, le=1)
     max_forecast_relative_change: float = Field(default=0.2, ge=0, le=1)
     prices: dict[str, ModelPrice] = Field(default_factory=dict)

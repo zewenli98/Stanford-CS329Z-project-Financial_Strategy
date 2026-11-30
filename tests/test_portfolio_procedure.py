@@ -5,6 +5,7 @@ from financial_strategy.portfolio.procedure import (
     judge_tool_call,
     mask_rows,
     retrieval_precision,
+    score_account_process,
     score_allocation_process,
     submission_weights_ok,
 )
@@ -121,6 +122,57 @@ def test_submission_weights_reject_an_oversized_book() -> None:
     )
     scores = {item["name"]: item["accuracy"] for item in report["benchmarks"]}
     assert scores["submit_weights"] == 0.5
+
+
+def test_account_steps_score_memory_fill_and_grading() -> None:
+    held = [{"alias": "company_0001", "weight": 0.2}]
+    first = {
+        "session": "2026-10-28",
+        "starting_symbols": ["company_0001"],
+        "portfolio_return": 0.01,
+        "index_return": 0.002,
+        "excess_return": 0.008,
+        "daily_excess_target": 0.001,
+        "return_hit": True,
+        "portfolio_range": 0.01,
+        "volatility_cap": 0.02,
+        "volatility_hit": True,
+        "holdings": held,
+        "starting_nav": 100.0,
+        "cash_weight": 0.8,
+        "cash_dollars": 80.0,
+        "account_before_trade": {
+            "benchmark": "spx",
+            "excess_return": 0.001,
+            "extra_volatility": 0.0,
+            "current_holdings": [{"symbol": "company_0001", "weight": 1.0}],
+            "history": "Memory: no completed session yet.",
+        },
+    }
+    second = {
+        **first,
+        "session": "2026-10-29",
+        "account_before_trade": {
+            "benchmark": "spx",
+            "excess_return": 0.001,
+            "extra_volatility": 0.0,
+            "current_holdings": [{"symbol": "company_0002", "weight": 0.2}],
+            "history": "forgotten",
+        },
+    }
+    user = {
+        "benchmark": "spx",
+        "excess_return": 0.001,
+        "extra_volatility": 0.0,
+        "days": [first, second],
+    }
+    scores = {item["name"]: item for item in score_account_process([user])}
+
+    assert scores["read_user"]["accuracy"] == 0.5
+    assert scores["memory_read"]["accuracy"] == 0.5
+    assert scores["memory_write"]["accuracy"] == 0.0
+    assert scores["order_fill"]["accuracy"] == 1.0
+    assert scores["grade_formula"]["accuracy"] == 1.0
 
 
 def test_holdings_count_only_when_the_lookup_returned_them() -> None:

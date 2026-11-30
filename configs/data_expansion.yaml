@@ -1,3 +1,5 @@
+# Historical archive builder. The research and rebalance pool is
+# data/2023-11-01_2026-10-30/universe/sp100_symbols.json, not this cut.
 snapshot_id: 2023-11-01_2026-10-30
 output_path: data/2023-11-01_2026-10-30
 evaluation_start: "2023-11-01"

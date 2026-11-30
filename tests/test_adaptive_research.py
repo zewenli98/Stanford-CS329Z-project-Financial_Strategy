@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 
@@ -299,6 +300,8 @@ def test_forecast_with_cited_card_is_clamped_to_relative_bound():
             "proposed_range": 0.5,
             "bounded_range": pytest.approx(0.03),
             "relative_change": pytest.approx(0.2),
+            "votes": {"forecaster": pytest.approx(0.2)},
+            "max_relative_change": 0.2,
             "was_clamped": True,
             "supporting_card_ids": [card.card_id],
         }
@@ -324,13 +327,18 @@ def test_sentiment_score_revises_the_range_inside_the_bound():
             rationale="The passage changes how wide the next session may trade.",
         )
 
+    # The offline forecaster keeps the baseline (vote 0); sentiment votes 0.2 * impact.
+    # Equal weights give the mean of the two votes.
     wider = suite.update_forecasts(forecasts, [card], sentiments=[score(1.0, 0.0)])
     assert wider[0].symbol == symbol
-    assert wider[0].predicted_range == pytest.approx(0.03)
-    assert suite.forecast_adjustments[-1]["sentiment_impact"] == pytest.approx(1.0)
+    assert wider[0].predicted_range == pytest.approx(0.025 * 1.1)
+    assert suite.forecast_adjustments[-1]["votes"] == {
+        "forecaster": pytest.approx(0.0),
+        "sentiment": pytest.approx(0.2),
+    }
 
     narrower = suite.update_forecasts(forecasts, [card], sentiments=[score(-1.0, 0.0)])
-    assert narrower[0].predicted_range == pytest.approx(0.02)
+    assert narrower[0].predicted_range == pytest.approx(0.025 * 0.9)
 
     unchanged = suite.update_forecasts(forecasts, [card], sentiments=[score(1.0, 1.0)])
     assert unchanged[0].predicted_range == pytest.approx(0.025)
@@ -369,7 +377,11 @@ def test_offline_plan_research_and_forecast_protocol():
     result = suite.research(specific, forecasts)
     assert result.stop_reason == "accepted"
     updated = suite.update_forecasts(forecasts, result.accepted_cards)
-    assert updated[0].baseline_range == updated[0].predicted_range
+    votes = suite.forecast_adjustments[-1]["votes"]
+    assert set(votes) >= {"forecaster", "planner"}
+    assert updated[0].predicted_range == pytest.approx(
+        updated[0].baseline_range * (1 + sum(votes.values()) / len(votes))
+    )
     visible = json.dumps([payload for _, payload, _ in suite.client.payloads])
     assert "AAPL" not in visible
     assert "apple.com" not in visible
@@ -392,6 +404,15 @@ def test_discovery_coverage_is_preserved_if_planner_returns_no_questions():
     assert {question.symbols[0] for question in questions} == set(view.reverse_aliases)
     assert all(question.discovery for question in questions)
     assert suite.client.payloads[0][1]["remaining_budget_usd"] == 0.5
+
+
+def test_without_planner_every_company_gets_one_discovery_question_and_no_model_call():
+    view = view_for()
+    suite = ResearchAgentSuite(LocalClient(), view, limits={"use_planner": False})
+    questions = suite.plan(forecasts_for(view))
+    assert {question.symbols[0] for question in questions} == set(view.reverse_aliases)
+    assert all(question.discovery and not question.outcomes for question in questions)
+    assert suite.client.payloads == []
 
 
 def test_history_control_has_only_historical_market_context():
@@ -423,3 +444,49 @@ def test_compact_research_keeps_discovery_coverage_and_finishes_before_worker_li
     assert len(workers) == 2
     assert not workers[0].get("final_action_required", False)
     assert workers[-1]["final_action_required"] is True
+
+
+def test_four_roles_vote_with_equal_weight_and_can_narrow():
+    view = view_for()
+
+    def responder(role, payload):
+        raw = deterministic_responder(role, payload)
+        if payload["op"] == "adaptive_forecast":
+            raw["forecasts"][0]["predicted_range"] = 0.025 * 0.6  # forecaster: -40%
+        return raw
+
+    suite = ResearchAgentSuite(
+        LocalClient(responder), view, limits={"max_forecast_relative_change": 1.0}
+    )
+    forecasts = forecasts_for(view)
+    symbol = forecasts[0].symbol
+    card = card_for(view)
+    card.status = "accepted"
+    card.range_change = -0.2  # researcher: -20%
+    suite._questions[card.question_id] = ResearchQuestion(
+        question_id=card.question_id,
+        text="Did the catalyst already pass?",
+        symbols=[symbol],
+        outcomes=[
+            {"label": "quiet", "probability": 0.5, "log_shifts": {symbol: math.log(0.7)}},
+            {"label": "busy", "probability": 0.5, "log_shifts": {symbol: math.log(1.1)}},
+        ],
+        resolution_probability=0.5,
+        reserved_cost_usd=0.0,
+    )  # planner: -10%
+    sentiment = SentimentAssessment(
+        card_id=card.card_id,
+        evidence_ids=[card.source_spans[0].evidence_id],
+        range_impact=-0.5,
+        uncertainty=0.4,
+        rationale="Guidance was reaffirmed, lowering uncertainty.",
+    )  # sentiment: 1.0 * -0.5 * 0.6 = -30%
+    updated = suite.update_forecasts(forecasts, [card], sentiments=[sentiment])
+    votes = suite.forecast_adjustments[-1]["votes"]
+    assert votes == {
+        "forecaster": pytest.approx(-0.4),
+        "researcher": pytest.approx(-0.2),
+        "planner": pytest.approx(-0.1),
+        "sentiment": pytest.approx(-0.3),
+    }
+    assert updated[0].predicted_range == pytest.approx(0.025 * (1 - 0.25))

@@ -327,18 +327,18 @@ def _aggregate(simulations: list[dict], names: list[str]) -> dict:
 
 
 def default_user_targets(count: int = 20) -> list[tuple[float, float]]:
-    """Weekly (return, volatility) pairs. The default 20 is a 5 by 4 grid."""
+    """Weekly (return, volatility) pairs, every return above 0. The default is a 5 by 4 grid."""
 
     if isinstance(count, bool) or not isinstance(count, int) or count < 20:
         raise ValueError("count must be an integer of at least 20")
-    returns = (0.0, 0.002, 0.005, 0.01, 0.02)
+    returns = (0.001, 0.002, 0.005, 0.01, 0.02)
     volatilities = (0.01, 0.02, 0.05, 0.10)
     grid = [(ret, vol) for ret in returns for vol in volatilities]
     if count == len(grid):
         return grid
     extra = count - len(grid)
     side = math.ceil(math.sqrt(extra))
-    more_returns = np.linspace(0.0, 0.03, side)
+    more_returns = np.linspace(0.001, 0.03, side)
     more_vols = np.linspace(0.015, 0.12, side)
     extra_pairs = [
         (round(float(ret), 6), round(float(vol), 6))

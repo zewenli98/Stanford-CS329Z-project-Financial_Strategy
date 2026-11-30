@@ -176,6 +176,106 @@ def test_planner_and_forecaster_steps_have_their_own_scores(tmp_path: Path) -> N
     assert scores["forecast_bound"]["accuracy"] == 0.5
 
 
+def test_search_hits_must_belong_to_the_assigned_company(tmp_path: Path) -> None:
+    _write(
+        tmp_path / "research_questions.jsonl",
+        [{"question": {"question_id": "q1", "symbols": ["company_0001"]}}],
+    )
+    _write(
+        tmp_path / "research_results.jsonl",
+        [
+            {
+                "question_id": "q1",
+                "tool_traces": [
+                    {
+                        "tool": "search",
+                        "arguments": {
+                            "query": "earnings",
+                            "symbol": "company_0001",
+                            "scope": "company",
+                        },
+                        "result": {
+                            "hits": [
+                                {
+                                    "evidence_id": "own",
+                                    "scope": "company",
+                                    "symbol": "company_0001",
+                                },
+                                {
+                                    "evidence_id": "other",
+                                    "scope": "company",
+                                    "symbol": "company_0002",
+                                },
+                                {
+                                    "evidence_id": "macro",
+                                    "scope": "macro",
+                                    "symbol": None,
+                                },
+                            ]
+                        },
+                    }
+                ],
+            }
+        ],
+    )
+
+    report = score_procedure(tmp_path)
+    scores = {item["name"]: item for item in report["benchmarks"]}
+
+    assert scores["search_file_hits"]["count"] == 3
+    assert scores["search_file_hits"]["accuracy"] == 2 / 3
+
+
+def test_baseline_rank_and_memory_cards_are_scored(tmp_path: Path) -> None:
+    (tmp_path / "task.json").write_text(
+        json.dumps({"decision_cutoff": "2026-10-27T20:00:00+00:00"})
+    )
+    (tmp_path / "baseline_values.json").write_text(json.dumps({"AAA": 0.02, "BBB": 0.01}))
+    (tmp_path / "range_predictions.json").write_text(
+        json.dumps(
+            [
+                {"symbol": "BBB", "baseline_range": 0.01, "predicted_range": 0.03},
+                {"symbol": "AAA", "baseline_range": 0.02, "predicted_range": 0.04},
+            ]
+        )
+    )
+    (tmp_path / "memory_initial.json").write_text(
+        json.dumps(
+            [
+                {
+                    "status": "accepted",
+                    "card_id": "old",
+                    "available_at": "2026-10-20T00:00:00+00:00",
+                    "expires_at": "2026-11-01T00:00:00+00:00",
+                }
+            ]
+        )
+    )
+    (tmp_path / "research_cards.json").write_text(
+        json.dumps(
+            [
+                {
+                    "status": "accepted",
+                    "card_id": "new",
+                    "available_at": "2026-10-27T00:00:00+00:00",
+                    "expires_at": "2026-11-03T00:00:00+00:00",
+                },
+                {
+                    "status": "rejected",
+                    "card_id": "bad",
+                    "available_at": "2026-10-27T00:00:00+00:00",
+                },
+            ]
+        )
+    )
+    scores = {item["name"]: item for item in score_procedure(tmp_path)["benchmarks"]}
+
+    assert scores["baseline_range"]["accuracy"] == 1.0
+    assert scores["rank_order"]["accuracy"] == 0.0
+    assert scores["research_memory_read"]["accuracy"] == 1.0
+    assert scores["research_memory_write"]["accuracy"] == 0.5
+
+
 def test_each_research_step_has_a_score(tmp_path: Path) -> None:
     _write(
         tmp_path / "allocation_decisions.jsonl",

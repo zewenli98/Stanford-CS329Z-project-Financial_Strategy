@@ -7,24 +7,11 @@ regular-session relative range and returns a configurable top-`k` watchlist. It 
 execute trades. Working execution, bounded cost, evidence provenance, and reproducibility
 are the acceptance criteria for this version; a forecasting performance win is not.
 
-## Run the fixture
+## Run
 
-From the repository root, install the declared environment and run the scripted example:
-
-```bash
-uv sync --extra dev
-uv run financial-strategy screen --config configs/adaptive_range_v1.yaml
-uv run financial-strategy replay RUN_ID
-uv run financial-strategy prepare-range-labels --config configs/adaptive_range_evaluation.yaml
-uv run financial-strategy evaluate --config configs/adaptive_range_evaluation.yaml
-```
-
-Use the screening output's run ID for `RUN_ID`. On Windows, after synchronization, the
-equivalent executable is `.venv\Scripts\financial-strategy.exe`. For example:
-
-```powershell
-.venv\Scripts\financial-strategy.exe screen --config configs/adaptive_range_v1.yaml
-```
+The user entry is `scripts/run_llm_portfolio_rebalance.py`. Each decision day runs this
+range workflow on the S&P 100, then rebalances that user's account. See the repository
+README. The checked-in fixture `configs/adaptive_range_v1.yaml` remains for tests.
 
 The sample uses `agents.mode: scripted`; no model-provider credential is needed. The
 scripted responder tests planning, permitted tool use, verification, memory, allocation,
@@ -73,6 +60,34 @@ target-day high/low are supplied. Label preparation reports missing and invalid 
 explicitly and never substitutes absolute open-to-close returns. Source files stay intact.
 The evaluator opens outcome bars for scoring only after a completed, manifested forecast
 run has been published and integrity checked.
+
+### Earnings dates
+
+`uv run python scripts/label_earnings.py` writes `company/earnings_events.json`: one row
+per S&P 100 earnings release, taken from 8-K filings that contain Item 2.02 (Results of
+Operations). It keeps the earliest filing per symbol and New York day. A row is `regular`
+when it comes at least 45 days after the previous regular one; closer filings are
+follow-ups such as preliminary results. `impact_session` is the session that reacts: the
+same day for a filing accepted before the 16:00 close, the next session for one accepted
+after it. On the 2023-11 to 2026-10 snapshot (1,148 regular releases), the median realized
+range on the impact session is 2.2x the 20-session mean for before-open releases and 1.9x
+for after-close releases, against about 1.0x the session before and 1.2x the session after.
+
+The rebalance experiment sets the research cutoff to 09:00 New York on the target session
+(`research_cutoff` in `scripts/run_llm_portfolio_rebalance.py`), so both kinds of release
+that move the target session are visible. The earlier cutoff, 16:00 on the session before,
+hid all of them: after-close releases arrived minutes after it and before-open releases
+the next morning. Some bank histories start only
+in 2026 because the EDGAR submissions feed truncates large filers.
+
+With `adaptive.earnings_multipliers` set, the research starting point for a company whose
+Item 2.02 8-K was accepted after the previous close and at or before the cutoff is the
+20-session mean times the multiplier for its timing (live config: 2.17 before the open,
+1.86 after the close, the medians from releases through August 2026). The run records the
+scaled companies in `earnings_adjustments.json`, the forecast rationale tells the agents,
+and every role is told not to add the typical earnings jump again but to judge only how
+surprising the results are. The ±`max_forecast_relative_change` band applies around the
+scaled baseline.
 
 ## Research and forecasting
 
@@ -304,22 +319,11 @@ all labeled forecasts, so it is the same at every cutoff. Reports include
 `daily_costs.csv`, `daily_metrics.csv`, and `daily_watchlists.csv`. Outcomes appear in
 evaluation artifacts only after the prediction run has been published.
 
-### Live matched evaluation
+### Live evaluation
 
-The maintained live study compares the frozen market control M with Prediction B, which
-adds the complete multi-agent research and bounded revision workflow. It uses the same
-sessions, initial ordering, and labels in both arms.
-
-```bash
-uv run python scripts/run_live_range_study.py \
-  configs/adaptive_range_first30_live_evaluation.yaml \
-  --receipt runs/prediction_b_first30/receipt.json
-```
-
-This command makes paid model calls. The runner refuses to overwrite an existing receipt
-or progress log, writes per-day progress, and preserves all run audits. Provider prices,
-model identity, concurrency, input limits, and the 20% revision bound are frozen in
-`configs/adaptive_range_100_compact_live.yaml`. A new study should use a new receipt path.
+The user rebalance runs Prediction B, the multi-agent range revision, once per decision
+day on the S&P 100. Provider prices, model identity, concurrency, input limits, and the
+±100% revision bound (three equal-weight votes from researcher, sentiment and forecaster over the `mean20` baseline, scaled on earnings days; no planner) are in `configs/adaptive_range_100_compact_live.yaml`.
 
 The present scripted fixture demonstrates engineering behavior. It does not calibrate
 event effects, prove the scenario probabilities or resolution estimates accurate, or
