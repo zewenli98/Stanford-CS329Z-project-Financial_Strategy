@@ -22,8 +22,13 @@ from financial_strategy.evaluation.bootstrap import paired_moving_block_bootstra
 from financial_strategy.evaluation.labels import range_ratio
 from financial_strategy.evaluation.metrics import evaluate_ranking
 from financial_strategy.evaluation.process_scores import score_run_process
+from financial_strategy.explanation import load_or_build_event_context
 from financial_strategy.features.engine import compute_features
-from financial_strategy.ranking.ranker import market_components, rank_cards
+from financial_strategy.ranking.ranker import (
+    market_components,
+    rank_cards,
+    shuffled_event_ranking,
+)
 from financial_strategy.schemas import (
     EvidenceRecord,
     FeatureRecord,
@@ -50,16 +55,13 @@ def run_evaluation(path: str | Path) -> tuple[Path, dict]:
     evaluation_config = load_evaluation_config(path)
     screening_path = evaluation_config.screening_config
     config = load_mvp_config(screening_path)
-    inactive_ablations = {
-        "no_company_event",
-        "no_macro",
-        "no_semantic_verifier",
-    } & set(evaluation_config.evaluation.variants)
-    if inactive_ablations and not config.ranking.residual_model.enabled:
+    if (
+        "no_macro" in set(evaluation_config.evaluation.variants)
+        and not config.ranking.residual_model.enabled
+    ):
         raise ConfigError(
             "INACTIVE_RANKING_ABLATION",
-            "company, macro, and semantic ablations change the order only when "
-            "residual_model.enabled is true",
+            "no_macro ablation changes the order only when residual_model.enabled is true",
         )
     labels_frame = pl.read_parquet(evaluation_config.evaluation.labels)
     market_bars = pl.read_parquet(config.data.market_bars)
@@ -137,6 +139,7 @@ def run_evaluation(path: str | Path) -> tuple[Path, dict]:
         }
         for variant, cards in (
             ("full_system", final_cards),
+            ("direct_verified_event_ranker", final_cards),
             ("no_company_event", final_cards),
             ("no_macro", final_cards),
             ("no_semantic_verifier", initial_cards),
@@ -152,6 +155,18 @@ def run_evaluation(path: str | Path) -> tuple[Path, dict]:
                 variant,
             )
             variants[variant] = [entry.symbol for entry in entries]
+        shuffled_entries = shuffled_event_ranking(
+            final_cards,
+            volatility,
+            anomaly,
+            macro,
+            exposures,
+            run_config.ranking,
+            run_config.task.top_k,
+            seed=evaluation_config.evaluation.bootstrap.seed + int(replicate_id),
+            session_key=session.isoformat(),
+        )
+        variants["shuffled_event_residual"] = [entry.symbol for entry in shuffled_entries]
 
         # Labels are loaded into the evaluation process only after the immutable run exists.
         panel_symbols = set(labels_frame.filter(pl.col("session") == session)["symbol"].to_list())
@@ -269,6 +284,7 @@ def run_evaluation(path: str | Path) -> tuple[Path, dict]:
             ),
         }
         process_scores = score_run_process(run_dir)
+        event_context_audit = load_or_build_event_context(run_dir).summary.model_dump(mode="json")
         with report_lock:
             reports.append(
                 {
@@ -278,6 +294,7 @@ def run_evaluation(path: str | Path) -> tuple[Path, dict]:
                     "status": "completed",
                     "coarse_screen_recall": coarse_recall,
                     "reliability": reliability,
+                    "event_context_audit": event_context_audit,
                     "process_scores": process_scores,
                     "metrics": metrics,
                 }
@@ -301,6 +318,10 @@ def run_evaluation(path: str | Path) -> tuple[Path, dict]:
     completed = [item for item in reports if item["status"] == "completed"]
     failed = [item for item in reports if item["status"] == "failed"]
     failure_reasons = Counter(item["failure_code"] for item in failed)
+    paired_comparisons = summarize_paired_comparisons(
+        completed,
+        evaluation_config.evaluation.bootstrap,
+    )
     report = {
         "screening_config": str(screening_path),
         "large_move_threshold": evaluation_config.evaluation.large_move_threshold,
@@ -313,15 +334,14 @@ def run_evaluation(path: str | Path) -> tuple[Path, dict]:
             "session_coverage": len(completed) / len(reports) if reports else None,
             "average_selection_count": _average_selection_count(completed),
             "process_scores": _process_score_summary(completed),
+            "rq1_event_context": _event_context_summary(completed),
+            "paired_ndcg_uplift": _paired_ndcg_uplift_summary(paired_comparisons),
             "variants": _variant_summary(
                 completed,
                 evaluation_config.evaluation.variants,
                 len(failed),
             ),
-            "paired_comparisons": summarize_paired_comparisons(
-                completed,
-                evaluation_config.evaluation.bootstrap,
-            ),
+            "paired_comparisons": paired_comparisons,
         },
         "sessions": reports,
     }
@@ -401,16 +421,111 @@ def _variant_summary(
     return summary
 
 
+def _event_context_summary(completed_reports: list[dict]) -> dict:
+    audits = [
+        report["event_context_audit"]
+        for report in completed_reports
+        if isinstance(report.get("event_context_audit"), dict)
+    ]
+    rate_fields = (
+        "citation_grounding_rate",
+        "quote_exact_match_rate",
+        "time_boundary_compliance_rate",
+        "adjustment_citation_coverage_rate",
+        "fail_closed_faithfulness_rate",
+        "rank_impact_consistency_rate",
+    )
+    summary: dict[str, float | int | bool | None] = {
+        "session_count": len(audits),
+        "all_rq1_checks_passed_rate": (
+            sum(bool(item.get("all_rq1_checks_passed")) for item in audits) / len(audits)
+            if audits
+            else None
+        ),
+        "total_verified_event_symbols": sum(
+            int(item.get("verified_event_symbols", 0)) for item in audits
+        ),
+        "total_adjusted_symbols": sum(int(item.get("adjusted_symbols", 0)) for item in audits),
+        "total_top_k_changed_symbols": sum(
+            int(item.get("top_k_changed_symbols", 0)) for item in audits
+        ),
+    }
+    for name in rate_fields:
+        values = [float(item[name]) for item in audits if item.get(name) is not None]
+        summary[f"average_{name}"] = sum(values) / len(values) if values else None
+    return summary
+
+
+def _paired_ndcg_uplift_summary(paired_comparisons: dict) -> dict:
+    primary = paired_comparisons.get("full_system_vs_no_agent_ranker", {}).get("ndcg_at_k", {})
+    replicates = primary.get("replicates", [])
+    first = replicates[0] if replicates else {}
+    shuffled = paired_comparisons.get("full_system_vs_shuffled_event_residual", {}).get(
+        "ndcg_at_k", {}
+    )
+    shuffled_reps = shuffled.get("replicates", [])
+    shuffled_first = shuffled_reps[0] if shuffled_reps else {}
+    return {
+        "primary_comparison": "full_system_vs_no_agent_ranker",
+        "metric": "ndcg_at_k",
+        "paired_session_count": first.get("paired_session_count", 0),
+        "nonzero_session_count": first.get("nonzero_session_count", 0),
+        "positive_session_count": first.get("positive_session_count", 0),
+        "negative_session_count": first.get("negative_session_count", 0),
+        "mean_ndcg_delta": primary.get("aggregate_replicate_deltas", {}).get("mean"),
+        "confidence_interval": first.get("confidence_interval"),
+        "one_sided_p_value": first.get("one_sided_p_value"),
+        "two_sided_p_value": first.get("two_sided_p_value"),
+        "statistically_significant_positive": bool(
+            replicates
+            and all(bool(item.get("statistically_significant_positive")) for item in replicates)
+        ),
+        "beats_shuffled_event_control": (
+            bool(shuffled_first.get("mean_delta") > 0)
+            if shuffled_first.get("mean_delta") is not None
+            else None
+        ),
+    }
+
+
 def summarize_paired_comparisons(records: list[dict], bootstrap) -> dict:
     """Summarize paired dates within each replicate; never pool replicate-days."""
 
-    comparisons = {
+    always_comparisons = {
         "full_system_vs_no_agent_ranker": ("full_system", "no_agent_ranker"),
         "deterministic_event_baseline_vs_no_agent_ranker": (
             "deterministic_event_baseline",
             "no_agent_ranker",
         ),
     }
+    optional_comparisons = {
+        "direct_verified_event_ranker_vs_no_agent_ranker": (
+            "direct_verified_event_ranker",
+            "no_agent_ranker",
+        ),
+        "full_system_vs_deterministic_event_baseline": (
+            "full_system",
+            "deterministic_event_baseline",
+        ),
+        "full_system_vs_no_semantic_verifier": (
+            "full_system",
+            "no_semantic_verifier",
+        ),
+        "full_system_vs_no_company_event": (
+            "full_system",
+            "no_company_event",
+        ),
+        "full_system_vs_shuffled_event_residual": (
+            "full_system",
+            "shuffled_event_residual",
+        ),
+    }
+    present_variants = {variant for row in records for variant in (row.get("metrics") or {})}
+    comparisons = dict(always_comparisons)
+    for name, (left_name, right_name) in optional_comparisons.items():
+        if left_name in present_variants and right_name in present_variants:
+            comparisons[name] = (left_name, right_name)
+
     result = {}
     for name, (challenger_name, baseline_name) in comparisons.items():
         result[name] = {}

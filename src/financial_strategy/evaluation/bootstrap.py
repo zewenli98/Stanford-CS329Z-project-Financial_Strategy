@@ -27,12 +27,25 @@ def paired_moving_block_bootstrap(
     if not deltas:
         return {
             "paired_session_count": 0,
+            "nonzero_session_count": 0,
+            "positive_session_count": 0,
+            "negative_session_count": 0,
             "mean_delta": None,
+            "bootstrap_se": None,
             "confidence_interval": None,
+            "one_sided_p_value": None,
+            "two_sided_p_value": None,
+            "statistically_significant_positive": False,
             "effective_block": None,
             "block_sensitivity": {},
         }
+    nonzero_count = sum(abs(value) > 1e-12 for value in deltas)
+    positive_count = sum(value > 1e-12 for value in deltas)
+    negative_count = sum(value < -1e-12 for value in deltas)
+    mean_delta = sum(deltas) / len(deltas)
+
     sensitivity = {}
+    stats_by_block = {}
     for block in block_sizes:
         effective = min(int(block), len(deltas))
         rng = random.Random(f"{seed}:{block}:{len(deltas)}")
@@ -49,16 +62,41 @@ def paired_moving_block_bootstrap(
         alpha = (1 - confidence) / 2
         lower = means[max(0, math.floor(alpha * (samples - 1)))]
         upper = means[min(samples - 1, math.ceil((1 - alpha) * (samples - 1)))]
+        boot_mean = sum(means) / len(means)
+        boot_se = math.sqrt(sum((m - boot_mean) ** 2 for m in means) / len(means))
+        if nonzero_count == 0:
+            one_sided_p = 1.0
+            two_sided_p = 1.0
+        else:
+            nonpositive = sum(m <= 0.0 for m in means)
+            nonnegative = sum(m >= 0.0 for m in means)
+            one_sided_p = (nonpositive + 1) / (samples + 1)
+            two_sided_p = min(
+                1.0,
+                2.0 * min((nonpositive + 1) / (samples + 1), (nonnegative + 1) / (samples + 1)),
+            )
         sensitivity[str(block)] = {
             "effective_block": effective,
             "confidence_interval": [lower, upper],
         }
+        stats_by_block[str(block)] = (boot_se, one_sided_p, two_sided_p)
     requested = list(block_sizes)
-    selected = requested[len(requested) // 2]
+    selected = str(requested[len(requested) // 2])
+    ci = sensitivity[selected]["confidence_interval"]
+    boot_se, one_sided_p, two_sided_p = stats_by_block[selected]
     return {
         "paired_session_count": len(deltas),
-        "mean_delta": sum(deltas) / len(deltas),
-        "confidence_interval": sensitivity[str(selected)]["confidence_interval"],
-        "effective_block": sensitivity[str(selected)]["effective_block"],
+        "nonzero_session_count": nonzero_count,
+        "positive_session_count": positive_count,
+        "negative_session_count": negative_count,
+        "mean_delta": mean_delta,
+        "bootstrap_se": boot_se,
+        "confidence_interval": ci,
+        "one_sided_p_value": one_sided_p,
+        "two_sided_p_value": two_sided_p,
+        "statistically_significant_positive": bool(
+            nonzero_count > 0 and mean_delta > 0.0 and ci[0] > 0.0
+        ),
+        "effective_block": sensitivity[selected]["effective_block"],
         "block_sensitivity": sensitivity,
     }

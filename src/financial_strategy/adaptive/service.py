@@ -522,8 +522,23 @@ def _execute(
             )
         output.sort(key=lambda row: (-row["predicted_range"], row["symbol"]))
     watchlist = [{"rank": index, **row} for index, row in enumerate(output[: task.top_k], 1)]
+    from financial_strategy.explanation import build_adaptive_event_context
+
+    event_context = build_adaptive_event_context(
+        run_id=writer.run_id,
+        task=task,
+        output_rows=output,
+        watchlist=watchlist,
+        researched_symbols=set(features),
+        accepted_cards=run_memory.cards,
+        rejected_cards=rejected,
+        reverse_aliases=view.reverse_aliases,
+        evidence_map=view.evidence_map,
+        documents=view.documents,
+    )
     writer.write_json("range_predictions.json", output)
     writer.write_json("watchlist.json", watchlist)
+    writer.write_json("event_context.json", event_context)
     writer.write_json("research_cards.json", run_memory.cards)
     writer.write_json("rejected_cards.json", rejected)
     writer.write_jsonl("research_questions.jsonl", questions_log)

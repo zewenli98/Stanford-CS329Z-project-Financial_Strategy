@@ -183,4 +183,10 @@ def replay_adaptive(run_dir: str | Path) -> list[dict]:
     ):
         if (run_dir / artifact).read_text() != (rebuilt_dir / artifact).read_text():
             raise AuditError("REPLAY_MISMATCH", artifact)
+    if (run_dir / "event_context.json").exists():
+        stored_ctx = json.loads((run_dir / "event_context.json").read_text())
+        rebuilt_ctx = json.loads((rebuilt_dir / "event_context.json").read_text())
+        rebuilt_ctx["run_id"] = stored_ctx["run_id"]
+        if stored_ctx != rebuilt_ctx:
+            raise AuditError("REPLAY_MISMATCH", "event_context.json")
     return rebuilt

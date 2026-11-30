@@ -70,6 +70,43 @@ def evaluate(
     typer.echo(json.dumps({"report_path": str(output), "report": report}, indent=2))
 
 
+@app.command()
+def explain(
+    run_id: str,
+    runs_path: Annotated[Path, typer.Option()] = Path("runs"),
+    all_symbols: Annotated[bool, typer.Option("--all-symbols/--top-k-only")] = False,
+) -> None:
+    """Inspect and audit the three-layer point-in-time Event-Context Layer (RQ1)."""
+
+    from financial_strategy.audit.writer import verify_manifest
+    from financial_strategy.explanation import (
+        audit_event_context_artifact,
+        load_or_build_event_context,
+    )
+
+    run_dir = runs_path / run_id
+    if not run_dir.exists():
+        raise typer.BadParameter(f"RUN_NOT_FOUND: {run_id}")
+    verify_manifest(run_dir)
+    artifact = load_or_build_event_context(run_dir)
+    verified_summary = audit_event_context_artifact(artifact)
+    payload = {
+        "run_id": artifact.run_id,
+        "workflow": artifact.workflow,
+        "target_session": artifact.target_session.isoformat(),
+        "decision_cutoff": artifact.decision_cutoff.isoformat(),
+        "top_k": artifact.top_k,
+        "rq1_summary": verified_summary.model_dump(mode="json"),
+        "explanations": [
+            item.model_dump(mode="json")
+            for item in (
+                artifact.all_symbol_explanations if all_symbols else artifact.top_k_explanations
+            )
+        ],
+    }
+    typer.echo(json.dumps(payload, indent=2))
+
+
 @app.command("evaluate-retrieval")
 def evaluate_retrieval(
     labels: Annotated[Path, typer.Option(exists=True, readable=True)],
@@ -99,8 +136,10 @@ def prepare_range_labels(
     screening = load_adaptive_config(raw.get("screening_config", config))
     sessions = raw.get("evaluation", {}).get("sessions", [screening.task.target_session])
     from datetime import date
-    sessions = [date.fromisoformat(value) if isinstance(value, str) else value
-                for value in sessions]
+
+    sessions = [
+        date.fromisoformat(value) if isinstance(value, str) else value for value in sessions
+    ]
     universe = json.loads(screening.data.universe.read_text())
     labels, coverage = derive_range_labels(
         screening.data.market_bars, sessions, [s["symbol"] for s in universe["securities"]]

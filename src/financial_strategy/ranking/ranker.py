@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import random
 import re
 from collections import defaultdict
 
@@ -528,7 +529,12 @@ def direct_verified_signed_residual(card: ResearchCard, config: RankingConfig) -
     return max(-limit, min(limit, value))
 
 
-def signed_llm_residual(card: ResearchCard, config: RankingConfig) -> float:
+def signed_llm_residual(
+    card: ResearchCard,
+    config: RankingConfig,
+    *,
+    require_semantic: bool = True,
+) -> float:
     model = config.residual_model
     if not model.enabled:
         return 0.0
@@ -537,8 +543,11 @@ def signed_llm_residual(card: ResearchCard, config: RankingConfig) -> float:
         and card.deterministic_verification.verdict == Verdict.PASS
     )
     semantic_pass = (
-        card.semantic_verification is not None
-        and card.semantic_verification.verdict == Verdict.PASS
+        not require_semantic
+        or (
+            card.semantic_verification is not None
+            and card.semantic_verification.verdict == Verdict.PASS
+        )
     )
     if not deterministic_pass or not semantic_pass:
         return 0.0
@@ -636,8 +645,16 @@ def rank_cards(
         # language-model assessment.
         if variant == "no_company_event":
             company_residual = 0.0
+        elif variant in {"direct_verified_event", "direct_verified_event_ranker"}:
+            company_residual = (
+                direct_verified_signed_residual(card, config) if agent_pass else 0.0
+            )
         elif config.residual_model.enabled:
-            company_residual = signed_llm_residual(card, config)
+            company_residual = signed_llm_residual(
+                card,
+                config,
+                require_semantic=(variant != "no_semantic_verifier"),
+            )
         elif agent_pass:
             company_residual = direct_verified_signed_residual(card, config)
         else:
@@ -682,4 +699,66 @@ def rank_cards(
             variant=variant,
         )
         for index, item in enumerate(weighted[:top_k], start=1)
+    ]
+
+
+def shuffled_event_ranking(
+    cards: list[ResearchCard],
+    volatility: dict[str, float],
+    anomaly: dict[str, float],
+    macro_context: MacroContext,
+    exposures: dict[str, SymbolMacroExposure],
+    config: RankingConfig,
+    top_k: int,
+    *,
+    seed: int = 329,
+    session_key: str = "",
+) -> list[WatchlistEntry]:
+    """Negative control: permute verified session residuals across candidate stocks."""
+
+    ordered_cards = sorted(cards, key=lambda item: item.symbol)
+    full_entries = rank_cards(
+        ordered_cards,
+        volatility,
+        anomaly,
+        macro_context,
+        exposures,
+        config,
+        len(ordered_cards),
+        variant="full_system",
+    )
+    if not full_entries:
+        return []
+    by_symbol = {entry.symbol: entry for entry in full_entries}
+    symbols = sorted(by_symbol)
+    residuals = [by_symbol[symbol].signed_residual for symbol in symbols]
+    rng = random.Random(f"shuffled_event_residual:{seed}:{session_key}:{len(symbols)}")
+    rng.shuffle(residuals)
+
+    shuffled_rows = []
+    for symbol, perm_residual in zip(symbols, residuals, strict=True):
+        base = by_symbol[symbol]
+        m_score = base.market_score if base.market_score is not None else base.score
+        new_score = min(1.0, max(0.0, m_score + perm_residual))
+        if new_score >= config.minimum_score:
+            shuffled_rows.append((symbol, new_score, m_score, perm_residual, base))
+    shuffled_rows.sort(key=lambda item: (-item[1], item[0]))
+    return [
+        WatchlistEntry(
+            rank=index,
+            symbol=symbol,
+            score=new_score,
+            volatility_component=base.volatility_component,
+            anomaly_component=base.anomaly_component,
+            event_component=base.event_component,
+            macro_component=base.macro_component,
+            market_score=m_score,
+            signed_residual=perm_residual,
+            company_residual=perm_residual,
+            macro_residual=0.0,
+            variant="shuffled_event_residual",
+        )
+        for index, (symbol, new_score, m_score, perm_residual, base) in enumerate(
+            shuffled_rows[:top_k], start=1
+        )
     ]

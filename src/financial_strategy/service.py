@@ -212,7 +212,25 @@ def run_screening(
             }
             for card in result["cards"]
         ])
+        exposures_by_symbol = {item.symbol: item for item in snapshot.exposures}
+        from financial_strategy.explanation import build_ranking_event_context
+
+        event_context = build_ranking_event_context(
+            run_id=run_id,
+            task=task,
+            features=features,
+            volatility=volatility,
+            anomaly=anomaly,
+            cards=result["cards"],
+            macro_context=result["macro_context"],
+            company_evidence=list(snapshot.company_evidence),
+            macro_evidence=list(snapshot.macro_evidence),
+            exposures=exposures_by_symbol,
+            ranking_config=config.ranking,
+            watchlist=result["watchlist"],
+        )
         writer.write_json("watchlist.json", result["watchlist"])
+        writer.write_json("event_context.json", event_context)
         writer.write_jsonl("retrieval_traces.jsonl", result["retrieval_traces"])
 
         attempts = result["attempts"]

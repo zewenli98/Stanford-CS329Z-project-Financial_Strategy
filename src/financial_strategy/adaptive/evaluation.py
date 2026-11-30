@@ -284,8 +284,13 @@ def summarize_run_integrity(run_dir: Path, forecasts: list[dict]) -> dict:
         )
     normalized = budget.get("normalized_uncached_usd")
     actual = budget.get("actual_usd")
+    event_context = _json_artifact(run_dir, "event_context.json", None)
+    event_context_summary = (
+        event_context.get("summary") if isinstance(event_context, dict) else None
+    )
     return {
         "stop_reason": _json_artifact(run_dir, "execution.json", {}).get("stop_reason"),
+        "event_context_audit": event_context_summary,
         "normalized_uncached_usd": normalized,
         "actual_usd": actual,
         "budget_cap_usd": budget.get("cap_usd"),
@@ -649,6 +654,16 @@ def run_adaptive_evaluation(
             unsupported = summary[arm]["total_unsupported_observation_proxy_count"]
             summary[arm]["unsupported_observation_proxy_rate"] = (
                 unsupported / observations if observations else None
+            )
+            audits = [
+                row["integrity"]["event_context_audit"]
+                for row in rows
+                if isinstance(row.get("integrity", {}).get("event_context_audit"), dict)
+            ]
+            summary[arm]["rq1_event_context_passed_rate"] = (
+                sum(bool(item.get("all_rq1_checks_passed")) for item in audits) / len(audits)
+                if audits
+                else None
             )
             summary[arm]["stop_reason_distribution"] = dict(
                 sorted(

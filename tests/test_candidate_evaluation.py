@@ -103,6 +103,40 @@ def test_bootstrap_is_deterministic_and_challenger_positive() -> None:
     assert left["effective_block"] == 10
 
 
+def test_bootstrap_significance_p_values_and_zero_delta_guard() -> None:
+    sessions = [f"2026-08-{day:02d}" for day in range(1, 21)]
+    positive = paired_moving_block_bootstrap(
+        {session: 0.82 for session in sessions},
+        {session: 0.75 for session in sessions},
+        samples=500,
+    )
+    assert positive["statistically_significant_positive"] is True
+    assert positive["confidence_interval"][0] > 0
+    assert positive["one_sided_p_value"] < 0.05
+    assert positive["positive_session_count"] == 20
+    assert positive["nonzero_session_count"] == 20
+
+    identical = paired_moving_block_bootstrap(
+        {session: 0.78 for session in sessions},
+        {session: 0.78 for session in sessions},
+        samples=500,
+    )
+    assert identical["nonzero_session_count"] == 0
+    assert identical["one_sided_p_value"] == 1.0
+    assert identical["two_sided_p_value"] == 1.0
+    assert identical["statistically_significant_positive"] is False
+
+    alternating = paired_moving_block_bootstrap(
+        {
+            session: 0.78 + (0.03 if index % 2 == 0 else -0.03)
+            for index, session in enumerate(sessions)
+        },
+        {session: 0.78 for session in sessions},
+        samples=500,
+    )
+    assert alternating["statistically_significant_positive"] is False
+
+
 def test_disabled_residual_ranking_is_market_only() -> None:
     config = load_mvp_config(ROOT / "configs/screening_2026-10-14.yaml")
     feature_a, feature_b = _feature("A"), _feature("B")

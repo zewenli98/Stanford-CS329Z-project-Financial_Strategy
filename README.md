@@ -6,9 +6,10 @@ regular trading session. At 9:00 a.m. New York time, the system ranks an eligibl
 universe using only information available before that cutoff and publishes a top-10
 watchlist.
 
-The research question is whether verified multi-agent research adds forecasting value over
-a frozen quantitative market control. The market model is therefore a no-agent baseline,
-not the main contribution.
+The research question is whether an agent can generate financial event explanations that
+are traceable, time-safe, independently verified, and faithful to the final ranking. The
+market model is therefore the quantitative baseline whose event-driven changes must be
+explained, not the main contribution.
 
 ## System design
 
@@ -28,6 +29,33 @@ The prototype separates the research process into explicit roles:
 
 The target is the regular-session range `(high - low) / low`. It measures realized
 intraday volatility, not price direction, return, or trading profit.
+
+## Research question and three-layer Event-Context architecture
+
+After the historical price-volume model (**M**) produces its baseline ranking, the agent
+constructs a point-in-time, verbatim-cited, independently verified **Event-Context Layer**
+(`event_context.json`) that identifies pre-cutoff events, explains the mechanism by which
+they may affect same-day regular-session `(high - low) / low` range, and records whether
+and how those events changed the final ranking.
+
+Every symbol record in `event_context.json` separates three explicit layers:
+
+1. **`market_baseline`:** historical price, volatility, and volume features, baseline
+   `market_score` / `baseline_range`, `market_rank`, and `in_market_top_k`.
+2. **`event_context`:** pre-cutoff events and timestamps, verbatim source spans
+   (`evidence_id`, `chunk_id`, `quote`, `available_at`, `before_cutoff`), volatility
+   mechanism (`range_mechanism`), explicitly separated `inferences`, `counterevidence`, and
+   `uncertainty`, plus deterministic and semantic verification verdicts.
+3. **`ranking_impact`:** structured event feature vector (**E**), agent score/range
+   adjustment, post-agent `final_rank`, `rank_delta`, Top-K membership transitions
+   (`entered_top_k`, `left_top_k`), and deterministic impact summary.
+
+The codebase directly evaluates one research question:
+
+- **RQ1 (Traceable, Time-Safe, Verified, Model-Faithful Event Explanations):** Can the agent generate
+  event-context explanations that are 100% grounded in verbatim pre-cutoff evidence spans,
+  strictly compliant with `available_at <= decision_cutoff`, fail-closed when verification
+  fails or abstains, and arithmetically consistent with the actual ranking changes?
 
 ## Prediction designs
 
@@ -67,6 +95,8 @@ uv run financial-strategy screen --config configs/adaptive_range_v1.yaml
 The command prints a run ID and publishes an immutable run under `runs/`. Inspect:
 
 - `watchlist.json` for the top-10 selection;
+- `event_context.json` for the three-layer (`market_baseline`, `event_context`,
+  `ranking_impact`) per-symbol event explanations and RQ1 audit summary;
 - `range_predictions.json` for baseline and revised range forecasts;
 - `research_questions.jsonl` and `research_cards.json` for agent research;
 - `rejected_cards.json` for failed verification;
@@ -77,6 +107,14 @@ Replay the published run without making a live provider call:
 
 ```bash
 uv run financial-strategy replay RUN_ID
+```
+
+Inspect and deterministically audit the three-layer event-context explanations (RQ1) for a
+published run:
+
+```bash
+uv run financial-strategy explain RUN_ID
+uv run financial-strategy explain RUN_ID --symbol NVDA --json
 ```
 
 Replace `RUN_ID` with the identifier printed by the screening command.

@@ -69,6 +69,12 @@ def run_head_a(path, config, run_id, baseline_watchlist):
         published = json.loads(
             (run_dir / "published_research_cards.json").read_text(encoding="utf-8")
         )
+        event_context_path = run_dir / "event_context.json"
+        event_context_summary = (
+            json.loads(event_context_path.read_text(encoding="utf-8")).get("summary")
+            if event_context_path.is_file()
+            else None
+        )
         attempts = [
             json.loads(line)
             for line in (run_dir / "model_attempts.jsonl").read_text(encoding="utf-8").splitlines()
@@ -108,6 +114,7 @@ def run_head_a(path, config, run_id, baseline_watchlist):
             changed_top_10_scores=[
                 row for row in watchlist if abs(row["score"] - row["market_score"]) > 1e-12
             ],
+            event_context_summary=event_context_summary,
         )
     except Exception as exc:
         summary["error"] = str(exc)

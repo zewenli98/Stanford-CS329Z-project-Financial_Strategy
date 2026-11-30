@@ -16,7 +16,7 @@ from financial_strategy.evaluation.holdout import (
     require_holdout_ready,
 )
 from financial_strategy.features.engine import compute_features
-from financial_strategy.ranking.ranker import rank_cards
+from financial_strategy.ranking.ranker import rank_cards, shuffled_event_ranking
 from financial_strategy.schemas import (
     CatalystAssessment,
     Eligibility,
@@ -322,3 +322,115 @@ def test_holdout_promotion_requires_positive_paired_lower_bound() -> None:
 
     sessions[0]["reliability"]["unsupported_claim_rate"] = 0.01
     assert not assess_holdout_promotion(report)["promote"]
+
+
+def test_ranking_ablation_and_shuffled_event_control_variants() -> None:
+    config = load_mvp_config(ROOT / "configs/screening_2026-10-14.yaml")
+    residual_cfg = config.ranking.residual_model.model_copy(
+        update={
+            "enabled": True,
+            "intercept": 0.0,
+            "coefficients": {"signed_bucket": 0.12},
+            "feature_schema_hash": "schema_hash",
+            "model_hash": "model_hash",
+        }
+    )
+    ranking = config.ranking.model_copy(
+        update={"minimum_score": 0.0, "residual_model": residual_cfg}
+    )
+    cutoff = datetime(2026, 10, 14, 13, 0, tzinfo=UTC)
+
+    def feature(symbol: str) -> FeatureRecord:
+        return FeatureRecord(
+            feature_id=f"feat_{symbol}",
+            symbol=symbol,
+            snapshot_id="snap_1",
+            formula_version="v2",
+            median_abs_oc_return_20d=0.02,
+            realized_volatility_20d=0.02,
+            return_5d=0.01,
+            previous_session_relative_volume=1.1,
+            distance_to_ma20=0.01,
+            input_columns=["open", "high", "low", "close", "volume"],
+            input_sessions=[date(2026, 10, 13)],
+        )
+
+    initial_card = ResearchCard(
+        symbol="BBB",
+        task_id="t",
+        decision_cutoff=cutoff,
+        target_session=date(2026, 10, 14),
+        features=feature("BBB"),
+        catalyst_assessment=CatalystAssessment(
+            target_session_relevance="high",
+            materiality="high",
+            expected_abs_impact_bucket="over_5pct",
+            evidence_ids=["e1"],
+            target_session_timing="before_open",
+            signed_residual_bucket="strong_promote",
+        ),
+        deterministic_verification=VerificationReport(verdict="PASS"),
+        semantic_verification=None,
+    )
+    peer_card = ResearchCard(
+        symbol="AAA",
+        task_id="t",
+        decision_cutoff=cutoff,
+        target_session=date(2026, 10, 14),
+        features=feature("AAA"),
+        deterministic_verification=VerificationReport(verdict="PASS"),
+        semantic_verification=VerificationReport(verdict="PASS"),
+    )
+    exposures = {
+        symbol: SymbolMacroExposure(
+            symbol=symbol,
+            sector="technology",
+            exposure_method="sector_heuristic_v1",
+            template_version="v1",
+            exposures={},
+        )
+        for symbol in ("AAA", "BBB")
+    }
+    macro = MacroContext(task_id="t", events=[], evidence_ids=[])
+
+    full = rank_cards(
+        [peer_card, initial_card],
+        {"AAA": 0.55, "BBB": 0.50},
+        {"AAA": 0.55, "BBB": 0.50},
+        macro,
+        exposures,
+        ranking,
+        2,
+        variant="full_system",
+    )
+    no_semantic = rank_cards(
+        [peer_card, initial_card],
+        {"AAA": 0.55, "BBB": 0.50},
+        {"AAA": 0.55, "BBB": 0.50},
+        macro,
+        exposures,
+        ranking,
+        2,
+        variant="no_semantic_verifier",
+    )
+    assert [entry.symbol for entry in full] == ["AAA", "BBB"]
+    assert [entry.symbol for entry in no_semantic] == ["BBB", "AAA"]
+
+    verified_bbb = initial_card.model_copy(
+        update={
+            "semantic_verification": VerificationReport(verdict="PASS"),
+            "eligibility": Eligibility(eligible=True),
+        }
+    )
+    shuffled = shuffled_event_ranking(
+        [peer_card, verified_bbb],
+        {"AAA": 0.55, "BBB": 0.50},
+        {"AAA": 0.55, "BBB": 0.50},
+        macro,
+        exposures,
+        ranking,
+        2,
+        seed=7,
+        session_key="2026-10-14",
+    )
+    assert sorted(round(entry.signed_residual, 6) for entry in shuffled) == [0.0, 0.12]

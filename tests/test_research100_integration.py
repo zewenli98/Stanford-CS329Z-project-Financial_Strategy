@@ -126,6 +126,8 @@ def test_scores_use_full_100_stock_oracle_at_each_cutoff(study):
 
 
 def test_native_sec_metadata_and_macro_confidence_are_preserved():
+    if not SOURCE.exists() or not (ROOT / "data/research100_v1/preparation.json").exists():
+        pytest.skip("Run scripts/prepare_research100.py to materialize the research subset")
     records = [json.loads(s) for s in (SOURCE / "company/evidence.jsonl").read_text().splitlines()]
     multi = next(r for r in records if len(r["event_types"]) > 1)
     parsed = EvidenceRecord.model_validate(multi)

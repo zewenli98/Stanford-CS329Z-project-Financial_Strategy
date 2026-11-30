@@ -96,6 +96,27 @@ def replay_run(run_dir: Path) -> list[dict]:
     rebuilt_json = [item.model_dump(mode="json") for item in rebuilt]
     if rebuilt_json != stored:
         raise AuditError("REPLAY_MISMATCH", str(run_dir))
+    event_context_path = run_dir / "event_context.json"
+    if event_context_path.exists():
+        from financial_strategy.explanation import build_ranking_event_context
+
+        rebuilt_context = build_ranking_event_context(
+            run_id=manifest["run_id"],
+            task=task,
+            features=features,
+            volatility=volatility,
+            anomaly=anomaly,
+            cards=result["cards"],
+            macro_context=result["macro_context"],
+            company_evidence=list(snapshot.company_evidence),
+            macro_evidence=list(snapshot.macro_evidence),
+            exposures={item.symbol: item for item in snapshot.exposures},
+            ranking_config=replay_config.ranking,
+            watchlist=rebuilt,
+        )
+        stored_context = json.loads(event_context_path.read_text())
+        if rebuilt_context.model_dump(mode="json") != stored_context:
+            raise AuditError("REPLAY_MISMATCH", "event_context.json")
     return rebuilt_json
 
 
