@@ -11,6 +11,7 @@ import pytest
 import yaml
 
 from financial_strategy.adaptive.config import load_adaptive_config
+from financial_strategy.adaptive.earnings_evidence import archived_earnings_evidence
 from financial_strategy.adaptive.service import run_adaptive
 from financial_strategy.audit.writer import verify_manifest
 
@@ -76,6 +77,18 @@ def test_adaptive_screen_records_research_budget_and_opaque_model_trace(tmp_path
     cards = json.loads((run_dir / "research_cards.json").read_text())
     assert cards and all(card["status"] == "accepted" for card in cards)
     assert all(card["source_spans"] for card in cards)
+    explanations = json.loads((run_dir / "event_context.json").read_text())["symbols"]
+    forecasts = json.loads((run_dir / "range_predictions.json").read_text())
+    earnings = json.loads((run_dir / "earnings_evidence.json").read_text())
+    assert set(earnings["symbols"]) == {f["symbol"] for f in forecasts}
+    assert archived_earnings_evidence(run_dir) == earnings
+    for details, forecast in zip(explanations, forecasts, strict=True):
+        assert details["symbol"] == forecast["symbol"]
+        assert details["ranking_impact"]["final_range"] == forecast["predicted_range"]
+        assert details["event_context"]["unresolved_card_ids"] == []
+        assert {c["card_id"] for c in details["event_context"]["cited_cards"]} == set(
+            forecast["supporting_card_ids"]
+        )
     private = json.loads((run_dir / "private_mapping.json").read_text())
     assert "AAPL" in private["companies"].values()
     visible = json.dumps([call["payload"] for call in calls])

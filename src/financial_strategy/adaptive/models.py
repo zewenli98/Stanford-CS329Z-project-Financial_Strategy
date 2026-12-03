@@ -69,6 +69,36 @@ class SourceSpan(StrictModel):
         return self
 
 
+class ReportedChange(StrictModel):
+    """A disclosed result. Year-over-year growth is a fact, not evidence of a surprise."""
+
+    metric: str = Field(min_length=1)
+    direction: Literal["up", "down", "flat", "not_stated"] = "not_stated"
+    comparison_basis: Literal["year_over_year", "quarter_over_quarter", "unspecified"] = (
+        "unspecified"
+    )
+    quote: str = Field(min_length=1)
+
+
+class EarningsFields(StrictModel):
+    """What is new in an earnings card, with each claim tied to a verbatim quote.
+
+    reported_changes and guidance are issuer facts. vs_expectations is the only field
+    that can say the result surprised the market, and it needs a quote that compares
+    the result with consensus, analyst estimates or market expectations.
+    """
+
+    reported_changes: list[ReportedChange] = Field(default_factory=list, max_length=6)
+    guidance: Literal["raised", "lowered", "maintained", "initiated", "withdrawn", "not_stated"] = (
+        "not_stated"
+    )
+    guidance_quote: str | None = None
+    vs_expectations: Literal["above", "below", "in_line", "mixed", "unknown"] = "unknown"
+    expectations_quote: str | None = None
+    # Filled by the deterministic Verifier, never by the researcher.
+    downgrades: list[str] = Field(default_factory=list)
+
+
 class InfoCard(StrictModel):
     card_id: str = Field(min_length=1)
     question_id: str = Field(min_length=1)
@@ -78,9 +108,13 @@ class InfoCard(StrictModel):
     observations: list[str] = Field(min_length=1)
     inferences: list[str] = Field(default_factory=list)
     range_mechanism: str = Field(min_length=1)
-    # The researcher's own estimate of next-session range relative to baseline_range:
-    # 0.3 means 30% wider, -0.2 means 20% narrower. One of four equal-weight votes.
+    # Relative change versus baseline_range for the target session: 0.3 is 30% wider.
+    # Included in the equal-weight average only when set. The forecaster always has a
+    # vote; sentiment votes when a card has a score; a planner scenario votes only
+    # when that question supplies one. The verifier does not vote.
     range_change: float | None = Field(default=None, ge=-1.0, le=1.0, allow_inf_nan=False)
+    # Earnings and guidance cards separate disclosed facts from surprise evidence.
+    earnings_fields: EarningsFields | None = None
     source_spans: list[SourceSpan] = Field(min_length=1)
     available_at: datetime
     expires_at: datetime | None = None
@@ -113,6 +147,8 @@ class SentimentAssessment(StrictModel):
     business_tone: Literal["positive", "negative", "mixed", "neutral", "unclear"] = "unclear"
     policy_tone: Literal["hawkish", "dovish", "mixed", "neutral", "unclear"] = "unclear"
     novelty: Literal["new", "repeated", "unclear"] = "unclear"
+    # quote_backed only when the card's verified vs_expectations shows a surprise.
+    surprise_evidence: Literal["quote_backed", "inferred", "none"] = "none"
     range_impact: float = Field(default=0.0, ge=-1.0, le=1.0, allow_inf_nan=False)
     uncertainty: Probability
     rationale: str = Field(min_length=1, max_length=600)

@@ -21,6 +21,8 @@ from financial_strategy.adaptive.allocation import allocate_batch
 from financial_strategy.adaptive.budget import AdaptiveClient, BudgetLedger
 from financial_strategy.adaptive.config import AdaptiveConfig, load_adaptive_config
 from financial_strategy.adaptive.data import compute_range_features
+from financial_strategy.adaptive.earnings_evidence import earnings_evidence
+from financial_strategy.adaptive.event_context import build_event_context
 from financial_strategy.adaptive.memory import AcceptedCardMemory
 from financial_strategy.adaptive.models import InfoCard, RangeForecast
 from financial_strategy.adaptive.research_v2 import (
@@ -577,6 +579,12 @@ def _execute(
             )
         output.sort(key=lambda row: (-row["predicted_range"], row["symbol"]))
     watchlist = [{"rank": index, **row} for index, row in enumerate(output[: task.top_k], 1)]
+    context = build_event_context(
+        output, task, view, run_memory.cards, suite.sentiment_assessments,
+        suite.forecast_adjustments, earnings_adjustments,
+    )
+    writer.write_json("event_context.json", context)
+    writer.write_json("earnings_evidence.json", earnings_evidence(context, view))
     writer.write_json("range_predictions.json", output)
     writer.write_json("watchlist.json", watchlist)
     writer.write_json("research_cards.json", run_memory.cards)

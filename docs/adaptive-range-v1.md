@@ -1,17 +1,16 @@
-# Adaptive daily-range research, version 1
+# 振幅研究模块 · Adaptive range research
 
-`adaptive_range_v1` is an opt-in experiment alongside the ranking workflow. Both forecast
-the regular-session range, `(high - low) / low`.
-At a 9:00 a.m. America/New_York cutoff, it forecasts each eligible stock's same-day
-regular-session relative range and returns a configurable top-`k` watchlist. It does not
-execute trades. Working execution, bounded cost, evidence provenance, and reproducibility
-are the acceptance criteria for this version; a forecasting performance win is not.
+本模块在每日调仓的 `estimate_range` 节点内运行。A、B 两组读取各自的账户，只有 B 收到这一节点发布的预测振幅和全池排名。组合达标率的定义和运行命令见[项目首页](../README.md)。
 
-## Run
+默认采用 [S&P 100 研究配置](../configs/adaptive_range_100_compact_live.yaml)。每天生成或复用一份全池预测；有截止前可见的财报事件时，启动研究、核验、情感和预测四个角色。其他交易日走基线。组合模型始终可以在同一标普 100 池内的合格股票中定仓。
 
-The user entry is `scripts/run_llm_portfolio_rebalance.py`. Each decision day runs this
-range workflow on the S&P 100, then rebalances that user's account. See the repository
-README. The checked-in fixture `configs/adaptive_range_v1.yaml` remains for tests.
+新研究运行会发布 `range_predictions.json` 和 `event_context.json`。后者记录历史及财报调整后的基准、最终预测实际引用的证据卡与情感判断，以及发布值和名次的变化。引用按截止时间与研究员读过的脱敏文本位置核对。解释文件供事后检查，模型输入与评分见[每日调仓流程](portfolio_rebalance_workflow.md)。
+
+新增的只读财报记录 `earnings_evidence.json` 使用最终预测关联的已核验卡，只从同一公司的、截止前可得的已引用原文中抽取字段。报告保留卡级观察、机制推断和不确定的比较。字段级证据还记录精确字符位置、底层来源编号和时间。直接比较或同一指标、同一单位的明确实际值与一致预期值可标为 above、in_line 或 below；不同指标方向不一致时卡级为 mixed，缺乏可核验证据时为 unknown。该记录与投票、排序、组合模型输入独立。
+
+## Standalone research and scripted fixtures
+
+The research engine also supports standalone ranking studies, configurable watchlists and scripted fixtures. The following implementation notes describe those capabilities. The sample config is `configs/adaptive_range_v1.yaml`.
 
 The sample uses `agents.mode: scripted`; no model-provider credential is needed. The
 scripted responder tests planning, permitted tool use, verification, memory, allocation,
@@ -53,7 +52,7 @@ timestamps rely on conservative assumptions recorded in the snapshot provenance.
 the gateway enforces those assumptions; it does not independently prove that all source
 contents were known in that exact form at the historical cutoff.
 
-The current snapshot is an engineering fixture: 20 stocks and ten configured evaluation
+The original standalone evaluation snapshot is an engineering fixture: 20 stocks and ten configured evaluation
 sessions from October 1 through October 14, 2026. Its frozen market bars contain target-day
 high/low for nine sessions, through October 13. October 14 is screening-only until real
 target-day high/low are supplied. Label preparation reports missing and invalid coverage
@@ -111,16 +110,43 @@ and unsupported premises. A worker can receive one targeted repair request. A ve
 event does not make its anticipated market impact a verified fact, and finite search
 cannot establish that no significant information exists outside the permitted archive.
 
-When the optional `sentiment_analysis` role is configured, a specialist receives only accepted
-cards and their already-read source passages. It labels business tone separately from
-central-bank policy tone, marks novelty unclear unless supplied evidence supports comparison,
-and cites existing evidence IDs. It also scores `range_impact` from −1 to 1 for the next
-regular-session high-low range. After a cited forecast revision, the harness multiplies the
-range by `1 + max_forecast_relative_change × range_impact × (1 − uncertainty)` and clamps the
-result to that same relative bound. A positive score widens the range and a negative score
-narrows it. The score is not a price-direction forecast, and the specialist still has no
-search tools. `sentiment_assessments.json` records the structured outputs. Configurations
-without this role retain the previous workflow.
+The live portfolio config enables `sentiment_analysis` and disables the LLM planner.
+The specialist reads accepted cards and their already-read passages. Its vote on the
+relative change in range is the configured revision bound times `range_impact ×
+(1 − uncertainty)`. The researcher supplies a `range_change` vote and the forecaster
+supplies its proposed change relative to the starting range. The code averages the
+available role votes, bounds that average, then multiplies the starting range by
+one plus the result. The verifier gates evidence. Per-card assessments are in
+`sentiment_assessments.json` and recorded votes are in `forecast_adjustments.jsonl`.
+
+### Earnings cards: facts versus surprise
+
+An earnings or guidance card carries `earnings_fields`, which split what the company
+disclosed from whether the market was surprised:
+
+| Field | Meaning | Needs |
+|---|---|---|
+| `reported_changes[]` | A disclosed result: metric, direction, `comparison_basis` (`year_over_year`, `quarter_over_quarter`, `unspecified`) | A verbatim quote from a cited span. `year_over_year` needs year-ago wording in that quote |
+| `guidance` + `guidance_quote` | The issuer's own outlook change: raised, lowered, maintained, initiated, withdrawn, not_stated | A quote naming guidance or outlook with a matching verb |
+| `vs_expectations` + `expectations_quote` | Above, below, in line or mixed relative to the market's expectation; `unknown` otherwise | A quote naming consensus, analyst estimates, the Street or market expectations |
+
+Year-over-year growth, raised guidance and "exceeded our own expectations" are facts,
+not evidence of a surprise. The deterministic Verifier (`check_earnings_fields`)
+treats a field quote missing from the card's accepted spans as a fabricated citation
+(`UNSUPPORTED_EARNINGS_FIELD`, which rejects the card and allows one repair). A quote
+that exists but does not support its label is downgraded rather than rejected:
+`vs_expectations` becomes `unknown`, guidance `not_stated`, the basis `unspecified`.
+Each downgrade is listed in `earnings_fields.downgrades`. A quote whose explicit
+consensus sentence contradicts the label is also reset to `unknown`. The semantic
+verifier then sees the normalized fields.
+
+The sentiment specialist receives the verified fields with each card. It labels
+`surprise_evidence` as `quote_backed`, `inferred` or `none`. If it claims
+`quote_backed` while the card's `vs_expectations` is unknown or in line, the code
+resets the label to `inferred` and logs `UNVERIFIED_SURPRISE_DOWNGRADED`. The fields
+change only how the agents reason; votes, bounds and the earnings multipliers are
+unchanged. `event_context.json` and `earnings_evidence.json` carry the verified
+fields (`verified_fields`) next to the independent quote scan described above.
 
 After accepted new evidence or a correction, the orchestrator may revise expected ranges.
 Revisions must cite relevant accepted cards, retain the original historical baseline, and
@@ -128,9 +154,9 @@ explain a mechanism affecting the regular-session range. An overnight opening ga
 does not imply a wide range after the open. Reusing unchanged cards does not justify repeated
 numeric revisions. With no accepted new information, previous forecasts are retained.
 Execution stops at its budget/batch limits or when it has no eligible research action.
-Research failure preserves the latest valid forecasts, initially the historical baseline.
+Research failure preserves the latest valid forecasts, initially the baseline including any earnings adjustment.
 
-## Mean-preserving scenario allocation
+## Research scheduling inside the forecast engine
 
 The following quantities are scheduling hypotheses, not observed facts or calibrated
 probabilities. The actual forecasting agent can respond to accepted evidence differently.
@@ -289,7 +315,7 @@ queries or forecasting prompts must be executed against the permitted corpus/mod
 Replaying one collection of complete research cards can compare aggregation under fixed
 information, but cannot stand in for evaluating unrestricted adaptive research policies.
 
-## Comparisons and subsequent study
+## Standalone forecast comparisons
 
 The evaluation grid supports seven policies: historical-range `baseline` without inference,
 `history_only` orchestrator forecasts, least-inspected `uniform` research, seeded `random`
@@ -298,7 +324,7 @@ allocation. The lexicographic comparator prefers scenario selection changes, the
 displacement, uninspected evidence coverage, lower cost, and stable ID. Other components
 are shared. Budget curves use `$0.50`, `$1`, and `$2` when configured and affordable.
 
-The primary metric is realized top-`k` regret: the mean realized range of the best `k`
+For this standalone evaluation, the primary metric is realized top-`k` regret: the mean realized range of the best `k`
 eligible stocks minus the mean realized range of the selected `k`. Smaller is better.
 With partial labels, evaluation uses `min(k, labelled eligible stock count)`, preserves
 selected rank positions, and assigns zero contribution to missing selected labels. Read
@@ -321,9 +347,7 @@ evaluation artifacts only after the prediction run has been published.
 
 ### Live evaluation
 
-The user rebalance runs Prediction B, the multi-agent range revision, once per decision
-day on the S&P 100. Provider prices, model identity, concurrency, input limits, and the
-±100% revision bound (three equal-weight votes from researcher, sentiment and forecaster over the `mean20` baseline, scaled on earnings days; no planner) are in `configs/adaptive_range_100_compact_live.yaml`.
+The default portfolio experiment prepares one S&P 100 forecast per session. Research eligibility, the premarket cutoff, and the two portfolio arms are specified in the [daily workflow](portfolio_rebalance_workflow.md).
 
 The present scripted fixture demonstrates engineering behavior. It does not calibrate
 event effects, prove the scenario probabilities or resolution estimates accurate, or
@@ -337,3 +361,25 @@ comparisons. Plan paired, dependence-aware analysis and sample sizes from meanin
 effect sizes and precision requirements. A nonsignificant result alone does not establish
 that research has no value. Input-order permutation tests invariance; shuffled event
 assignments are a negative control without a guarantee of random-policy performance.
+
+## Published forecast-only observations
+
+### Intermediate result: forecast accuracy (September–October 2026, the 22 trading days with earnings)
+
+The test covers every September and October session on which at least one of the 100
+stocks had earnings: 5 days in September and 17 in October, 100 stocks per day. The
+table gives the mean absolute error of the forecast against the realized range (lower is
+better):
+
+| | Stock-days | `mean20` | + earnings multiplier | + agent research |
+|---|---|---|---|---|
+| Earnings stocks | 77 | 0.0281 | 0.0149 | **0.0146** |
+| All other stocks | 2,123 | 0.0076 | 0.0076 | 0.0076 |
+| All | 2,200 | 0.0083 | 0.0079 | **0.0079** |
+
+The earnings multiplier cuts the error on earnings stocks by 47%. Agent research on top of
+it helps slightly: of the 41 earnings stocks it moved, 25 got better and 16 got worse,
+and their average error fell by another 2%. That split is not yet statistically
+significant (a sign test gives p ≈ 0.2), so more days are needed. Research costs about
+$0.45 per day. Before the 09:00 cutoff and the multiplier existed (cutoff at the previous close),
+the agents could not see the earnings that moved the target day and never beat `mean20`.

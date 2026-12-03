@@ -174,6 +174,8 @@ def replay_adaptive(run_dir: str | Path) -> list[dict]:
     )
     tape.assert_consumed()
     for artifact in (
+        *(("event_context.json",) if (run_dir / "event_context.json").is_file() else ()),
+        *(("earnings_evidence.json",) if (run_dir / "earnings_evidence.json").is_file() else ()),
         "watchlist.json",
         "range_predictions.json",
         "allocation_decisions.jsonl",

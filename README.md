@@ -1,341 +1,106 @@
-# Financial Strategy: range-aware daily rebalancing with LLM agents
+# Financial Strategy · 标普 100 用户组合调仓实验
 
-## In one paragraph
+**给同一个组合模型多看一份盘前振幅预测，能否让用户更经常同时达到收益目标和风险上限？** 项目把每个用户的起始账户复制成 A、B 两份，在相同交易日做历史模拟。A 根据用户目标、持仓、现金、账户历史和历史行情调仓；B 额外看到标普 100 个股的预测振幅和排名。两份账户分别结转，最终比较 B 减 A 的联合达标率差。
 
-Each simulated user holds a small stock portfolio and states two goals for every trading
-day, both relative to the S&P 500: a return target and a cap on the portfolio's intraday
-swing (its range). Cautious users accept a return below the index in exchange for a
-range below the index's. Aggressive users ask to beat the index and allow a wider range. Every morning, before the
-market opens, the system forecasts how wide each S&P 100 stock will swing that day. A
-portfolio LLM then reads one user's goals, holdings and those forecasts and picks new
-weights, which fill during the session at its typical price, (open + high + low + close) / 4.
-After the close, code checks whether both goals were met.
-The project asks one main question and tracks one intermediate one:
-
-- **Main (final output): did each user get the return and risk they asked for?** Did
-  the portfolio beat the S&P 500 by the user's target, did its range stay under the
-  user's cap, and how far from each goal did it land? The report compares the portfolio
-  model with the range forecast (B) against the same model without it (A).
-- **Intermediate: how accurate was the range forecast?** This is reported as the
-  accuracy of a middle step. It matters only because it feeds the portfolio decision.
-
-"Range" always means `(high − low) / low` for one regular session. A value of 0.04 means
-the high was about 4% above the low. It measures how wide the day was, not whether the
-price went up.
-
-## From the user, back to the user
+## 从一个用户的账户看完整流程
 
 ```mermaid
 flowchart TD
-    U["1. THE USER ASKS<br/>'Beat the S&P 500 by X% tomorrow,<br/>and keep my portfolio's range under the S&P 500's range + Y%.'<br/>Starting from my shares and cash."]
-
-    U --> R["2. HOW DO WE CONTROL THIS USER'S RISK?<br/>The range cap is about tomorrow,<br/>so we need tomorrow's range for every stock we might hold."]
-
-    R --> F
-
-    subgraph F["3. PREDICT TOMORROW'S RANGE (once per day, shared by all users)"]
-        direction TB
-        L1["mean20<br/>each stock's average range over the last 20 sessions"]
-        L2["earnings multiplier<br/>x2.17 if results came out before the open<br/>x1.86 if after the previous close"]
-        subgraph AG["4 research subagents (one pass per company)"]
-            direction TB
-            P2["Researcher<br/>reads filings, returns a quoted evidence card"]
-            P3["Verifier<br/>rejects cards whose quote or facts don't check out"]
-            P4["Sentiment<br/>scores how the card widens or narrows the range"]
-            P5["Forecaster<br/>proposes a new range from accepted cards"]
-            P2 --> P3 --> P4 --> P5
-        end
-        L1 --> L2 --> AG
-        AG --> OUTF["predicted range and rank for each stock<br/>= starting point x (1 + mean of 3 equal votes)"]
-    end
-
-    OUTF -.->|"intermediate output"| ACC["Intermediate accuracy:<br/>forecast vs realized range"]
-
-    OUTF --> D["4. DECIDE FOR THIS USER<br/>Portfolio model weighs the return target against the range cap<br/>at most 5 stocks, 40% each, rest cash<br/>(group B sees the forecast, group A does not)"]
-    D --> X["5. TRADE<br/>buys and sells fill during the session<br/>at (open + high + low + close) / 4"]
-    X --> G["6. GRADE THIS USER after the close<br/>return target met? by how much?<br/>range cap met? by how much?"]
-    G -->|"FINAL OUTPUT goes back to the user<br/>and becomes their memory for the next day"| U
+    U["用户提出目标：日收益比标普 500 高（或低）多少，日振幅最多比指数宽（或窄）多少"]
+    U --> Q["怎样调仓才能同时满足收益目标和风险上限？"]
+    Q --> K["控制风险需要先预测目标日每只股票的振幅"]
+    K --> F["过去 20 日平均振幅，截止前有财报则乘财报系数"]
+    F --> E{"截止前有符合条件的财报？"}
+    E -->|无| S["发布全池预测振幅及排名"]
+    E -->|有| R1["研究员：取证，财报卡分开填写事实与超预期证据"]
+    R1 --> R2["核验员：逐项核对引文；引文不支持的超预期标签降为 unknown"]
+    R2 --> R3["情感子代理：区分有引文支持的意外与推测的意外"]
+    R3 --> R4["预测子代理：提出修正；有意见的角色等权汇总，核验员不投票"]
+    R4 --> S
+    U --> A["A 组：用户目标 + 账户 + 历史行情"]
+    U --> B["B 组：同样输入 + 预测振幅和排名"]
+    S -->|额外输入| B
+    U --> BH["buy_hold 对照：持有初始股数不交易"]
+    A --> W["组合模型分别提交目标权重"]
+    B --> W
+    W --> T["按原 A/B 规则以四价均值成交，零费用"]
+    BH --> G
+    T --> G["回到用户：收盘后判断收益和振幅是否达标、差多少"]
+    G --> M["B 减 A 的联合达标率差（按交易日重抽样区间）"]
+    T --> H["各自结转持仓、现金和记忆，进入下一交易日"]
+    W -.->|只记录| C["原仓、半调仓、模型提案三方案同日同价评分"]
+    C -.-> I["逐股振幅修正贡献：哪只股票影响最大，方案是否从达标变超限或反过来"]
+    S -.-> I
+    T -.->|只记录| X["0/5/10 bp 成本敏感度：按实际买卖额扣费，重算收益与联合达标"]
+    C -.-> X
 ```
 
-The chain starts with the user's question. Controlling the user's risk requires a view of
-tomorrow's range, and that is the only reason the forecast and its subagents exist. The
-forecast feeds the decision, the decision is graded against the user's two goals, and
-that grade is the final output. The forecast's own accuracy is reported only as an
-intermediate result.
+### 用户先定目标，模型再选仓位
 
-In code, this is the outer LangGraph in
-[user_workflow.py](src/financial_strategy/portfolio/user_workflow.py), with three nodes:
-`read_user` → `estimate_range` → `rebalance`. The research subagents run only inside
-`estimate_range`. Grading happens at the end of `rebalance`.
+研究和交易使用冻结的 **标普 100** 股票池，**标普 500 指数**提供收益和风险的比较基准。用户给出相对指数的日收益目标与振幅余量。例如，若某位进取型用户要求收益高出指数 0.2 个百分点，并接受振幅比指数宽 0.9 个百分点，当天指数收益为 0.3%、振幅为 1.0%，该用户就需要组合收益至少 0.5%、组合振幅至多 1.9% 才算联合达标。模型在盘前只知道用户给的差值，当天指数实绩在收盘后用于评分。
 
-### One trading day, in time order
-
-- Previous close: the last prices any model sees.
-- 09:00 New York: the research cutoff. Filings up to this moment are visible.
-- Before 09:30: the range forecast, then one portfolio decision per user.
-- During the session: buys and sells fill at the day's typical price,
-  (open + high + low + close) / 4.
-- After the close: each user is graded. Shares, cash and results carry to the next day.
-
-Details:
-
-- Price features (such as the 20-day average range) stop at the previous completed
-  session. The target day's prices are never shown to any model.
-- Evidence (SEC filings, company releases, Fed statements) is visible if it was
-  available by 09:00 on the target day. That way, earnings released after the previous
-  close or before the open are included, and both kinds move the target day.
-- **Trading.** The portfolio model submits target weights, for example 30% AAPL, 25%
-  MSFT, the rest cash. Old holdings are sold and new ones bought at each stock's
-  `(open + high + low + close) / 4` for that day, a stand-in for spreading orders over the
-  session. Fractional shares are allowed and there are no fees. `--fill-price open` fills
-  at the open instead.
-- **Return.** Closing account value ÷ previous closing account value − 1. This includes
-  the old holdings' move up to the fill. The S&P 500's return is also close to close.
-- **Risk.** The portfolio's range is Σ weight × (high − low) / low of each holding, with
-  cash counting as 0, using the weights at the fill. The user's cap is the S&P 500's
-  range that day plus Y%. Because the portfolio is graded on the new weights for the
-  whole session, this is an approximation when orders fill gradually, and summing ranges
-  slightly overstates the true portfolio range.
-
-## Step 1: the range forecast
-
-The forecast is built in three layers. Each layer's output is saved in the run directory
-(`runs/adaptive_<id>/`).
-
-### Layer 1: `mean20`
-
-Each stock's average range over its last 20 sessions. No model, no learned weights.
-
-### Layer 2: earnings multiplier
-
-On the day a company's quarterly results first hit the market, its range is typically
-about twice normal. Earnings are detected from SEC 8-K filings that contain **Item 2.02
-(Results of Operations)**. If such a filing was accepted after the previous close and by
-the 09:00 cutoff, that company's starting forecast becomes:
-
-| Release time (New York) | Day it moves | Starting forecast |
-|---|---|---|
-| Before the 09:30 open | the same day | `mean20 × 2.17` |
-| After the 16:00 close | the next trading day | `mean20 × 1.86` |
-
-The scaled companies are listed in `earnings_adjustments.json`.
-
-**Where 2.17 and 1.86 come from.** `scripts/label_earnings.py` finds every earnings 8-K
-for the 100 stocks in the archive and records the session each one moves. For every
-release from November 2023 through August 2026 it computes
-
-```
-ratio = realized range on the session it moves ÷ mean20 just before that session
-```
-
-and takes the median ratio for each release time:
-
-| Release time | Releases (2023-11 to 2026-08) | Median ratio |
-|---|---|---|
-| Before the open | 577 | **2.17** |
-| After the close | 484 | **1.86** |
-
-The cutoff is the end of August because September and October 2026 are the test months.
-The multipliers therefore use no information from the period they are tested on. For
-comparison, the median ratio is about 1.0 on the session before the release and about
-1.2 on the session after it. The median is used rather than the mean because a few huge
-moves would pull the mean up, and the median minimizes typical absolute error.
-
-### Layer 3: agent research
-
-A LangGraph research graph reads the archived filings and can revise any stock's
-starting forecast, up or down, within ±100%. Every company gets one research pass with
-the same open question: look for evidence that affects tomorrow's range. Four subagents
-handle it:
-
-| Role | Job |
+| 默认设置 | 对用户账户意味着什么 |
 |---|---|
-| **Researcher** | Reads that company's filings with search and read tools. Returns one evidence card: an exact quoted span plus its estimate of the change in range (`range_change`, from −1 to +1). |
-| **Verifier** | Checks that the quote really appears in what was read and the facts match. A rejected card cannot move a forecast. |
-| **Sentiment** | Scores each accepted card's effect on the range (`range_impact`, from −1 to +1) and its uncertainty. |
-| **Forecaster** | Proposes a new range for each stock, citing accepted cards. |
+| 10 组起始组合 | 按过去 60 个交易日的历史振幅分五档，每档取一只股票。每组 10 万美元，五只股票各投入 2 万美元，允许零碎股。 |
+| 每组 50 个目标用户 | 10 个保守型、40 个进取型。同组用户首日拿到相同股数和现金，之后按各自目标调仓。 |
+| 每批 10 人 | 每个实验组、每个起始组合每天分 5 批调用组合模型。每位用户有自己的持仓和记忆，批次仅用于合并请求。 |
+| 3 个交易日、A/B 两组 + buy_hold | 共 1,500 个配对账户日，A、B 各做 1,500 次用户决策，合计 300 个组合模型批次。每批可有多轮工具调用。buy_hold 持有初始股数不调仓，不调用模型。 |
+| 最多持有 5 只，单股目标权重最高 40% | 两组都可从同一股票池中行情合格的股票选仓，其余资金留为现金。排名第 1 表示预计振幅最大，排名不限制买入资格。 |
 
-The verifier has no vote; it decides which cards exist. The other three vote a relative
-change for each stock that has an accepted card, and the votes count equally:
+### 一天里，什么时候能看到什么
 
-```
-new forecast = starting forecast × (1 + mean of the votes), kept within 0 … 2 × starting forecast
-```
+1. **盘前读账户。** 读取上一收盘的持仓、净值、现金和此前已评分的账户记忆。价格特征截至上一已结束的交易日。
+2. **每天准备一份预测。** 研究证据截止目标交易日开盘前 30 分钟，常规交易日为纽约时间 09:00。每只股票从过去 20 个交易日平均振幅起步。符合条件的盘前或前夜财报会调整基准；默认只在有符合条件财报的交易日启动研究子代理。其余日期沿用基准预测。
+3. **分别调仓。** 同一个组合模型分别为 A、B 提交目标权重。B 可参考预测振幅及其全池排名。逐股解释单独留给研究者查看。
+4. **盘中模拟成交。** 默认成交价为目标日每只股票的四价均值 `(开盘 + 最高 + 最低 + 收盘) / 4`。这是回测的成交假设，目标权重在开盘前已确定。可用 `--fill-price open` 改为开盘价。两组采用相同规则，均允许现金和零碎股，交易费用设为零；另记录 0/5/10 个基点的成本敏感度，见下文。
+5. **收盘后评分、结转。** 日收益用本日收盘净值除以上一收盘净值再减 1，含旧仓到成交时的盈亏。组合风险用成交权重加权的个股日振幅估计，个股振幅为 `(最高 − 最低) / 最低`，现金计零。该指标是用日线计算的近似值。两组各自把新股数、现金和结果带入次日。
 
-| Vote | Relative change |
+## 同一天，换多少仓更容易同时达标？
+
+每个 A、B 账户提交仓位后，程序从它自己的成交前账户记录三个方案。**原仓**保持股数和现金；**半调仓**取上一收盘权重与模型可执行目标权重的中点，包括现金；**模型提案**直接复用主路径的实际成交结果。比如原持股 30%、模型目标 10%，半调仓的目标就是 20%。主账户照原逻辑成交，只有它的结果会传到次日。
+
+盘前用各组可见的数据比较预计收益、振幅余量和换手；收盘后用同一成交价与同一市场实绩给三方案评分。终端在 A/B 主表后按组列出三方案的同时达标率、收益达标率、振幅达标率和可比账户日数。换股时中点可能包含超过 5 只股票；这类理论结果仍可查，三方案同样本表仅纳入三者均合规且可评分的账户日。另列全体可评分账户上的“模型提案减原仓”，以免错过大量换股日。[方案与报告字段](docs/portfolio_rebalance_workflow.md#三种调仓方案的旁路比较)
+
+每个方案还有一份 `range_revision_impact`。保持该方案权重和盘前风险上限固定，先代入**财报调整后的研究前振幅基准**，再代入**发布的最终振幅**。每只股票的贡献为 `权重 ×（最终振幅 − 基准振幅）`。例如，20% 仓位从 4.23% 修正为 4.40%，组合预计振幅上升约 **0.034 个百分点**。报告列出绝对影响最大的股票（含并列）、带符号贡献以及组合是否跨过上限。还会逐股检查：如果只撤回这只股票的修正，组合的预计达标状态会不会改变。同一组权重再对照用户收盘后实际被评分的上限判断一次（`realized_cap_transition`），汇总表列出每个方案里最常成为最大贡献的股票，以及状态翻转时的最大贡献股票。A 组的这项比较发生在模型提交之后，研究预测只用于事后查看。两组实际达标率仍由收盘后的真实行情给出。
+
+## 交易成本会不会改变结论？
+
+账户按零费用成交，但每个账户日另记 `traded_dollars`：按成交价计的个股买入额加卖出额，现金进出不计。`cost_sensitivity` 分别按 0、5、10 个基点扣除 `traded_dollars × 费率`，重算日收益、收益达标和联合达标；振幅不变。报告给出每组三档费率下的达标率、B 减 A 的配对差，以及原仓、半调仓、模型提案在三档费率下的联合达标率。B 若换手更多，5–10 个基点就可能抹掉它的优势，这一项用来检查这一点。扣费结果只做记录，不改变主表，也不传到次日。
+
+## 怎样查一只股票的预测
+
+新生成的研究运行按股票写入 `event_context.json`。沿着三个字段可以复核 B 所看到的数值：
+
+| 字段 | 回答的问题 |
 |---|---|
-| Researcher | `range_change` on the card |
-| Sentiment | `range_impact × (1 − uncertainty)` |
-| Forecaster | proposed range ÷ starting forecast − 1 |
+| `market_baseline` | 历史振幅是多少？财报有没有调高基准？研究前排第几？ |
+| `event_context` | 最终预测引用了哪些核验卡？原文是什么、何时可得？研究员观察到什么，情感子代理怎样判断振幅影响及不确定性？ |
+| `ranking_impact` | 发布的振幅与名次各变了多少？记录了哪些角色的修正意见？ |
 
-A role with nothing to say about a stock is left out of the mean rather than counted as
-zero. Each role is told when layer 2 has already scaled a stock, so it judges only
-whether the results are more or less surprising than a typical report, instead of adding
-the earnings jump again. Every vote is saved in `forecast_adjustments.jsonl`.
+**研究员在财报卡上就把事实和超预期分开。** `earnings_fields` 中，`reported_changes` 记披露的数值与同比、环比变化，`guidance` 记公司自己的指引变化，`vs_expectations` 记相对一致预期、分析师预估的高于、符合或低于。每一项都要附上已核验原文中的逐字引文。核验员发现引文不在原文里就打回该卡；引文存在但不支持标签时，把 `vs_expectations` 降为 `unknown`（指引降为 `not_stated`），并写入 `downgrades`。情感子代理据此标注 `surprise_evidence`：只有核验后的 `vs_expectations` 显示意外时才能写 `quote_backed`，否则代码把它改为 `inferred`。
 
-An earlier design had a fifth role, a planner, that wrote research questions with
-outcome probabilities and cast its own vote. It never opened the filings, so its vote was
-a guess: on the 22 test days it called the direction right 51% of the time, and dropping
-its vote made the forecast slightly more accurate. Coverage of every company was already
-guaranteed by the harness, so the planner was removed (`use_planner: false`) to save model
-calls. If research
-fails, the forecast falls back to layer 2.
+同一研究目录中的 `earnings_evidence.json` 专门回答“财报说了什么，有没有说它超过市场预期”。`verified_fields` 是上面核验后的研究员字段；另有一份独立的规则扫描结果作对照。按股票和卡号查看 `quote_backed_fields`：披露数值、同比变化、公司指引与市场预期比较分别标注，包含逐字引文、位置、来源和可用时间。只有在合格引文里明确比较同一指标与市场预期，才记录高于、符合或低于预期。同比增长、上调公司指引、模型推测有惊喜，都不能单独证明超预期。无法从受支持句式核实则记 `unknown`。原卡观察与研究推断保留各自字段。
 
-### Intermediate result: forecast accuracy (September–October 2026, the 22 trading days with earnings)
+研究员提取原文，核验员检查证据，情感子代理判断证据让振幅变宽还是变窄，预测子代理提出修正。代码对可用的角色意见等权汇总；核验员负责证据准入。股票自己的振幅预测不变时，也可能因其他股票改变而移动名次。研究配置、投票细节和历史预测实验见[振幅研究说明](docs/adaptive-range-v1.md)。
 
-The test covers every September and October session on which at least one of the 100
-stocks had earnings: 5 days in September and 17 in October, 100 stocks per day. The
-table gives the mean absolute error of the forecast against the realized range (lower is
-better):
+## 运行和读结果
 
-| | Stock-days | `mean20` | + earnings multiplier | + agent research |
-|---|---|---|---|---|
-| Earnings stocks | 77 | 0.0281 | 0.0149 | **0.0146** |
-| All other stocks | 2,123 | 0.0076 | 0.0076 | 0.0076 |
-| All | 2,200 | 0.0083 | 0.0079 | **0.0079** |
-
-The earnings multiplier cuts the error on earnings stocks by 47%. Agent research on top of
-it helps slightly: of the 41 earnings stocks it moved, 25 got better and 16 got worse,
-and their average error fell by another 2%. That split is not yet statistically
-significant (a sign test gives p ≈ 0.2), so more days are needed. Research costs about
-$0.45 per day. Before the 09:00 cutoff and the multiplier existed (cutoff at the previous close),
-the agents could not see the earnings that moved the target day and never beat `mean20`.
-
-## Step 2: the portfolio experiment
-
-### Users
-
-- **50 users in two groups.** Both goals are graded every day against the S&P 500. A
-  user's return target and range allowance always share a sign:
-
-  | Group | Users | Daily return target vs the S&P 500 | Daily range cap |
-  |---|---|---|---|
-  | Cautious | 10 = 5 × 2 | −0.4%, −0.2%, −0.1%, −0.05%, −0.02% | index range − 0.4% or − 0.2% |
-  | Aggressive | 40 = 8 × 5 | +0.05%, +0.1%, +0.2%, +0.3%, +0.4%, +0.5%, +0.65%, +0.8% | index range + 0.5%, 0.9%, 1.3%, 1.8% or 2.5% |
-
-  A cautious user says "I can trail the market a little, but my portfolio must swing less
-  than the market." An aggressive user says "beat the market, and I accept more swing for
-  it." Mixed signs are excluded: nobody asks for less return with more risk, and more
-  return with less risk is not a fair ask. The cautious allowances are kept small because
-  the index's own daily range is only about 1%. The aggressive allowances are about the
-  10/25/50/75/90% quantiles of a random five-stock portfolio's range minus the index range.
-  Holding cash is allowed; cash earns 0 and has a range of 0.
-- **10 starting portfolios.** Each has five S&P 100 stocks, one from each fifth of
-  trailing range, with $100,000 split equally. All 50 profiles start from the same shares
-  in a given starting portfolio, and their accounts diverge after the first trade.
-- **Rules for the model:** at most five stocks, at most 40% in one stock, the rest in
-  cash. Only the 100 S&P 100 stocks can be held.
-
-### What is compared
-
-Every account is run in parallel under several strategies, all starting from identical
-shares:
-
-| Strategy | What decides | Sees the range forecast? |
-|---|---|---|
-| **B** `llm_with_range` | portfolio LLM | yes: forecast and rank for each stock |
-| **A** `llm_history_only` | the same portfolio LLM | no: price history only |
-| `buy_hold` | rule, no model | keeps the starting shares and never trades |
-
-**B − A** is the main result: what the forecast is worth to the portfolio decision.
-**B − buy_hold** shows whether daily rebalancing helps the user at all compared with
-leaving the starting portfolio alone. Optional strategies can be added with `--arms`:
-`cash` (sell everything and stay in cash), `historical_screen` (a trailing-return rule), `llm_baseline_range` (B0, sees plain
-`mean20` in the forecast columns) and `llm_history_repeat` (A′, a second independent copy
-of A to measure run-to-run noise).
-
-### What the report outputs
-
-The report JSON opens with a `headline` section, in this order:
-
-1. **`user_goals`: the final result**, for each strategy:
-   - `joint_hit_rate`: the share of account-days that met **both** goals, beating the
-     S&P 500 by at least the target **and** keeping the range under the cap;
-   - `return_hit_rate` and `range_hit_rate`: each goal on its own;
-   - `mean_return_gap`: excess return minus target, where positive means beaten;
-   - `mean_range_gap`: cap minus portfolio range, where positive means room left;
-   - `…_shortfall_when_missed`: how far short the account fell on the days it missed.
-   - `user_goals_by_group`: the same numbers for cautious and aggressive users separately.
-2. **`forecast_vs_no_forecast`**: B − A on matching accounts for each of the above, with
-   95% intervals that resample whole trading days. Accounts on the same day share one
-   market, so they are not independent.
-3. **`intermediate_forecast_accuracy`**: the forecast's error against realized ranges,
-   compared with `mean20`.
-
-Every account-day is also stored in full (`strategy_account_days`), with holdings,
-trades, cash and both gaps.
-
-## How to run
-
-Requirements: Python 3.12+, [`uv`](https://docs.astral.sh/uv/), the local archive
-`data/2023-11-01_2026-10-30/`, and `OPENROUTER_API_KEY` in an untracked `.env`.
+从项目根目录运行。需要 Python 3.12+、`uv`、本地行情与证据归档 `data/2023-11-01_2026-10-30/`，以及环境变量或项目 `.env` 中的 `OPENROUTER_API_KEY`。首次准备归档时生成财报事件索引。
 
 ```bash
 uv sync --extra dev
-uv run pytest
-```
-
-Label earnings dates. This makes no model calls and writes
-`data/2023-11-01_2026-10-30/company/earnings_events.json`. It prints the before, on and
-after ratios above:
-
-```bash
 uv run python scripts/label_earnings.py
+uv run python scripts/run_llm_portfolio_rebalance.py
 ```
 
-Run the portfolio experiment. The default is 3 trading days; this example runs September
-and October 2026:
+正式实验会调用模型。已有报告可离线查看配对结果：
 
 ```bash
-uv run python scripts/run_llm_portfolio_rebalance.py --days 43 --end-session 2026-10-30 --output runs/llm_portfolio_sep_oct.json
+uv run python scripts/run_portfolio_benchmark.py --report runs/llm_portfolio_next_open.json
 ```
 
-Useful flags:
+`runs/llm_portfolio_next_open.json` 是沿用的默认文件名。实际成交规则以报告的 `execution` 字段为准。先看 **Both goals** 一行的 **Paired B-A**，正值表示该窗口内 B 的联合达标率更高，单位是百分点。再看单项收益和振幅达标率，了解差异来自哪一项。相同交易日的账户共享行情，报告按交易日重抽样计算区间。
 
-- `--arms` chooses strategies.
-- `--agent-research earnings` (default) runs agent research only on sessions with an
-  earnings 8-K visible by the cutoff. On other sessions the forecast is the history
-  baseline with no model calls. Pass `all` to research every session.
-- `--workers` sets concurrent portfolio-model conversations (default 8).
-- Each day writes `<output>.checkpoint.pkl`. Rerunning the same command resumes from it.
-- A completed research run with an identical config is reused; `--no-reuse-research`
-  forces a fresh one.
+达标率后面会打印流程 accuracy，离线查看同一份报告时也会打印。组合流程写在 `procedure.benchmarks`，研究流程写在 `research_procedure.benchmarks`。每一项是该步骤做对的次数除以检查次数，例如工具参数是否符合合同、角色是否打开指定档案、成交和评分是否与公式一致。没有可检查的步骤时显示 `n/a`，研究没有跑过时研究段为 `(none)`。这项不表示收益或振幅预测准不准。
 
-Score saved research forecasts against realized ranges, with no model calls:
-
-```bash
-uv run python scripts/score_saved_forecasts.py --start 2026-10-01 --end 2026-10-30
-```
-
-Model, prices, concurrency, the ±100% bound and the earnings multipliers are set in
-`configs/adaptive_range_100_compact_live.yaml`. Detailed parameters are in
-[portfolio_rebalance_workflow.md](docs/portfolio_rebalance_workflow.md) and
-[adaptive-range-v1.md](docs/adaptive-range-v1.md).
-
-## Data
-
-- **Stocks:** the S&P 100 as of 2026-09-21 (`universe/sp100_symbols.json`); Alphabet
-  appears once, as `GOOGL`.
-- **Prices:** daily bars, November 2023 to October 2026.
-- **Company evidence:** about 15,000 SEC filings (8-K, 10-Q, 10-K) and company releases.
-  The EDGAR feed truncates very large filers, so some bank histories start only in 2026.
-- **Macro evidence:** 25 FOMC statements (rebuild with `scripts/backfill_fomc_statements.py`).
-
-## Repository layout
-
-```text
-src/financial_strategy/   gateway, research agents, earnings detection, portfolio simulation, scoring
-configs/                  research and model configuration
-scripts/                  experiment entry points and data maintenance
-tests/                    unit tests and a self-contained integration fixture
-docs/                     detailed workflow documentation
-reports/                  project report and bibliography
-```
-
-## Reproducibility and safety
-
-- `.env`, `data/`, `runs/` and `cache/` are git-ignored and stay local.
-- No model sees evidence published after the cutoff or prices from the target day.
-  Realized highs and lows are opened only after a forecast is published and hash-checked.
-- Every accepted research claim is tied to a quoted source span and a verification decision.
-- This is a research prototype. It does not place trades, and no output is investment advice.
+完整账户参数、可选对照、报告字段与复现实验命令见[每日调仓流程](docs/portfolio_rebalance_workflow.md)。

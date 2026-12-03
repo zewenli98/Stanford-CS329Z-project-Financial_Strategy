@@ -256,7 +256,11 @@ _TOOLS = [
         "type": "function",
         "function": {
             "name": "get_symbols",
-            "description": "Daily return and high-low range for up to 20 company ids.",
+            "description": (
+                "Trailing average daily return and trailing average high-low range for up to "
+                "20 company ids. These are history through the previous close, not the target "
+                "session's realized return or range."
+            ),
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -278,8 +282,9 @@ _TOOLS = [
             "name": "screen",
             "description": (
                 "Rank company ids. daily_return and daily_volatility are trailing averages "
-                "for every eligible id. range_rank is the next-session swing forecast "
-                "(1 = widest predicted swing) and is a risk reference for the user's cap. "
+                "through the previous close for every eligible id. range_rank is the target "
+                "session's swing forecast (1 = widest predicted swing) and is a risk reference "
+                "for the user's cap. "
                 "A range_rank sort lists only ids that have a forecast."
             ),
             "parameters": {
@@ -367,7 +372,7 @@ def _ask_model(
     users: list[dict],
     universe: set[str],
     memory_notes: dict[int, str],
-    *, range_signal: bool = False,
+    *, range_signal: bool = False, fill_price: str = "ohlc4",
 ) -> tuple[list[dict], dict]:
     lines = []
     rebalance = any("current_holdings" in user for user in users)
@@ -393,7 +398,7 @@ def _ask_model(
             f"{current}{memory_notes[user['user']]}"
         )
     action = (
-        "Rebalance each user's current portfolio for the next session."
+        "Rebalance each user's current portfolio for the target session."
         if rebalance
         else "Allocate a portfolio for each user."
     )
@@ -407,10 +412,14 @@ def _ask_model(
             position_cap = (
                 f"No single stock may exceed {next(iter(caps)):.0%} of portfolio value. "
             )
+    fill_description = {
+        "open": "the target session's opening price",
+        "ohlc4": "the target session's simulated average price (open + high + low + close) / 4",
+    }[fill_price]
     tool_plan = (
         "Start with the user's targets, holdings, cash and history. Choose target weights "
-        "before the next regular session. Orders fill during that session at its typical price, "
-        "(open + high + low + close) / 4. Old holdings earn their return until that fill. "
+        f"before the target session opens. Orders fill at {fill_description}. "
+        "Old holdings earn their return until that fill. "
         "The user's range is graded on the new weights over the whole session. Use get_index, screen and get_symbols on the S&P 100. Consider "
         "trailing daily_return and daily_volatility when balancing the user's two targets. "
         "Then submit the target weights. "
@@ -418,11 +427,12 @@ def _ask_model(
     selection = "Only hold ids from the S&P 100 table returned by screen or get_symbols."
     if range_signal:
         selection += (
-            " Where available, predicted_range is the next session's expected (high-low)/low. "
-            "range_rank 1 is widest. Consider these signals alongside trailing risk and return."
+            " Where available, predicted_range is the target session's expected (high-low)/low, "
+            "the session about to open. range_rank 1 is widest. Consider these signals "
+            "alongside trailing risk and return."
         )
     prompt = (
-        f"As of {session.isoformat()}, {action} "
+        f"Before the regular session opens on {session.isoformat()}, {action} "
         "Company identities are masked. Use only ids such as company_0001, never exchange tickers. "
         "Working memory is today's tool results. The memory block under each user contains only "
         "earlier completed sessions. "
@@ -432,8 +442,9 @@ def _ask_model(
         + position_cap
         + "uninvested weight is cash. Fractional shares are allowed by the simulator. "
         "Cash has zero return and zero high-low range. "
-        "The return goal is the retrieved index average daily return plus the user's spread. "
-        "The range cap is the retrieved index average high-low range plus the user's spread, "
+        "The return goal is the target session's realized S&P 500 close-to-close return plus "
+        "the user's spread. The index averages available now are historical references. "
+        "The range cap is the target session's realized index high-low range plus the user's spread, "
         "and it cannot go below zero. Spreads can be negative: a cautious user accepts a return "
         "below the index's in exchange for a range below the index's, while an aggressive user "
         "asks to beat the index and allows a wider range. "

@@ -382,6 +382,27 @@ def _benchmark(name: str, source: str, accuracy: float | None, count: int) -> di
     return {"name": name, "source": source, "accuracy": accuracy, "count": count}
 
 
+def procedure_table(sections: list[tuple[str, list[dict]]]) -> str:
+    """Terminal view of procedure accuracies already stored on the report.
+
+    Each accuracy is correct checks divided by checks. None means nothing was scored.
+    """
+
+    lines: list[str] = []
+    for title, benchmarks in sections:
+        lines.append(title)
+        if not benchmarks:
+            lines.append("  (none)")
+            continue
+        for item in benchmarks:
+            accuracy = item.get("accuracy")
+            shown = "n/a" if accuracy is None else f"{float(accuracy):.1%}"
+            lines.append(
+                f"  {item['name']:<28} {shown:>8}  n={item.get('count', 0)}  {item.get('source', '')}"
+            )
+    return "\n".join(lines)
+
+
 def _unit_interval(value: object) -> bool:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return False

@@ -1,15 +1,10 @@
-"""One user's day: from the user's question back to the user.
+"""Daily account workflow used by the paired portfolio experiment.
 
-1. ``read_user``: the user asks for a return above the S&P 500 and a cap on the
-   portfolio's range, starting from their shares and cash.
-2. ``estimate_range``: controlling that risk needs tomorrow's range for each stock,
-   so this node runs the range forecast (mean20, the earnings multiplier, then the
-   four research subagents: researcher, verifier, sentiment, forecaster). The
-   forecast is computed once per day and shared by every user.
-3. ``rebalance``: the portfolio model picks weights for this user's two goals using
-   that forecast. Orders fill at the open; after the close the account is graded on
-   whether the return target and the range cap were met, and that result becomes
-   the user's memory for the next day.
+Read each account's targets, previous holdings, cash and memory. Prepare one
+premarket range ranking for the session. The history-only arm uses account and
+market history; the forecast arm also sees the predicted ranges and ranks.
+The simulator fills precommitted weights at the configured price (OHLC4 by
+default), grades both goals at the close and advances each account separately.
 """
 
 from __future__ import annotations
@@ -31,7 +26,7 @@ def run_user_day(
     estimate_range: Callable[[dict[str, Any]], dict[str, Any]],
     rebalance: Callable[[dict[str, Any], dict[str, Any]], dict[str, Any]],
 ) -> dict[str, Any]:
-    """Read the accounts, estimate tomorrow's range, then choose weights."""
+    """Read the accounts, estimate the target session's range, then choose weights."""
 
     if not request.get("account_count"):
         raise ValueError("a user rebalance starts from at least one account")

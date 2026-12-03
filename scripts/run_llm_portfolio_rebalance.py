@@ -43,25 +43,38 @@ from run_llm_portfolio_days import (
 )
 
 from financial_strategy.adaptive.config import load_adaptive_config
+from financial_strategy.adaptive.earnings_evidence import archived_earnings_evidence
 from financial_strategy.adaptive.service import effective_config, run_adaptive
 from financial_strategy.audit.writer import _jsonable
 from financial_strategy.data.calendar import TradingCalendar
 from financial_strategy.evaluation.procedure_accuracy import score_procedure
+from financial_strategy.portfolio.alternatives import (
+    alternative_summary,
+    alternative_table,
+    plan_alternatives,
+    range_revision_impact,
+    score_alternatives,
+)
 from financial_strategy.portfolio.benchmark import screen_weights
 from financial_strategy.portfolio.memory import AllocationMemory, Episode
 from financial_strategy.portfolio.paired import (
     ARMS,
     DEFAULT_ARMS,
     LLM_ARMS,
+    PAIRED_ARMS,
     comparison,
-    headline,
+    cost_summary,
+    cost_table,
     execute_open,
     forecast_scores,
+    goal_table,
+    headline,
     skill_summary,
 )
 from financial_strategy.portfolio.procedure import (
     company_aliases,
     mask_rows,
+    procedure_table,
     score_account_process,
     score_allocation_process,
 )
@@ -115,9 +128,8 @@ def _completed_research(config, overrides) -> Path | None:
     return best[1] if best else None
 
 
-# Research sees evidence up to 30 minutes before the target session opens. Trades fill
-# at that open, so earnings released after the prior close or before the open are fair
-# game, while price features still stop at the prior completed session.
+# The premarket evidence cutoff is independent of the simulated fill price.
+# Price features stop at the previous completed session.
 RESEARCH_LEAD = timedelta(minutes=30)
 
 
@@ -335,6 +347,14 @@ def _fill_prices(symbols, sessions, closes, method="ohlc4"):
     )
     panel = pl.DataFrame({"session": sessions}).join(ratio, on="session", how="left")
     return panel.select(symbols).to_numpy() * closes[:, : len(symbols)]
+
+
+def _json_ready(value):
+    """NumPy scalars are not JSON. float64 happens to encode; bool does not."""
+
+    if isinstance(value, np.generic):
+        return value.item()
+    raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
 
 
 def main() -> None:
@@ -627,8 +647,17 @@ def main() -> None:
                 forecast_metadata[str(decision_day)] = {
                     "target_session": str(session),
                     "decision_cutoff": research_cutoff(calendar, session).isoformat(),
+                    "event_context": str(run_dir / "event_context.json")
+                    if (run_dir / "event_context.json").is_file() else None,
+                    "earnings_evidence": str(run_dir / "earnings_evidence.json")
+                    if (run_dir / "earnings_evidence.json").is_file() else None,
+                    "baseline_ranges": baseline,
                     "predicted_ranges": predicted,
                 }
+                if not (run_dir / "earnings_evidence.json").is_file():
+                    forecast_metadata[str(decision_day)]["archived_earnings_evidence"] = (
+                        archived_earnings_evidence(run_dir)
+                    )
             ranked = lists[decision_day]
             return {
                 "baseline": baseline,
@@ -711,6 +740,12 @@ def main() -> None:
             index_range = float(outcome_range[index_column])
             avg_return, avg_range = index_stats[index_ticker]
 
+            history_returns = {r["symbol"]: r["daily_return"] for r in rows}
+            history_ranges = {r["symbol"]: r["daily_volatility"] for r in rows}
+            forecast_ranges = {
+                r["symbol"]: r["predicted_range"] for r in rows if r["predicted_range"] is not None
+            }
+            b_ranges = {**history_ranges, **forecast_ranges}
             batches = range(0, len(users), 10)
             jobs = [
                 (arm, basket, start)
@@ -730,13 +765,14 @@ def main() -> None:
                 ]
                 return _ask_model(
                     client,
-                    decision_day,
+                    session,
                     index_stats,
                     signal_rows.get(arm, clean_rows),
                     profiles,
                     allowed_aliases,
                     {u["user"]: u["history"] for u in profiles},
                     range_signal=arm in signal_rows,
+                    fill_price=args.fill_price,
                 )
 
             # Conversations are independent within a day; accounts are executed below
@@ -808,8 +844,25 @@ def main() -> None:
                                     s: min(v, args.max_position_weight)
                                     for s, v in weights.items()
                                 }
+                            before = books[arm][key]
+                            alternatives = None
+                            if arm in PAIRED_ARMS:
+                                current = {
+                                    reverse_aliases[item["symbol"]]: item["weight"]
+                                    for item in accounts[arm][key]["current_holdings"]
+                                }
+                                alternatives = plan_alternatives(
+                                    current, weights, history_returns,
+                                    b_ranges if with_signal else history_ranges,
+                                    (avg_return, avg_range), user, MAX_NAMES, args.max_position_weight,
+                                )
+                                if with_signal:
+                                    alternatives["historical_range_fallback"] = sorted(
+                                        (current.keys() | (weights or {}).keys())
+                                        & (history_ranges.keys() - forecast_ranges.keys())
+                                    )
                             state, filled, record = execute_open(
-                                books[arm][key],
+                                before,
                                 weights,
                                 previous,
                                 opening,
@@ -850,10 +903,28 @@ def main() -> None:
                                         "return_gap",
                                         "range_gap",
                                         "closing_nav",
+                                        "traded_dollars",
+                                        "cost_sensitivity",
                                         "submission_fallback",
                                     )
                                 }
                             )
+                            if alternatives is not None:
+                                # Both arms are already committed. The same offline diagnostic
+                                # can inspect the research forecast even for the history-only arm.
+                                alternatives["research_run_id"] = reference["run_id"]
+                                for plan in alternatives["plans"].values():
+                                    fixed = plan["target_weights"]
+                                    plan["range_revision_impact"] = range_revision_impact(
+                                        alternatives["previous_weights"] if fixed is None else fixed,
+                                        reference["baseline"], predicted_ranges,
+                                        alternatives["estimated_range_cap"],
+                                        realized_cap=record["volatility_cap"],
+                                    )
+                                comparison_rows[-1]["alternatives"] = score_alternatives(
+                                    alternatives, before, record, previous, opening, closing,
+                                    realized, index_return, index_range, user,
+                                )
                             if arm in histories:
                                 holdings = [
                                     {
@@ -957,11 +1028,13 @@ def main() -> None:
             + ("(open + high + low + close) / 4" if args.fill_price == "ohlc4" else "the open")
         ),
         "arms": list(arms),
-        "headline": headline(strategy_comparison, skill_summary(skill)),
+        "headline": headline(strategy_comparison),
         "strategy_comparison": strategy_comparison,
         "portfolio_model_usage": usage,
         "portfolio_model_cost": sum(item["cost"] for item in usage.values()),
         "strategy_account_days": comparison_rows,
+        "alternative_comparison": alternative_summary(comparison_rows),
+        "cost_sensitivity": cost_summary(comparison_rows),
         "forecast_skill_by_session": skill,
         "forecast_skill": skill_summary(skill),
         "workflow": [
@@ -975,6 +1048,10 @@ def main() -> None:
         "horizon": "daily, continuous holdings across sessions",
         "fractional_shares": True,
         "transaction_cost_rate": 0.0,
+        "cost_sensitivity_note": (
+            "record only: 0/5/10 bp charged on the dollars of every stock bought or sold; "
+            "accounts and the A/B headline still trade cost-free"
+        ),
         "seed": args.seed,
         "starting_capital_per_profile": args.capital,
         "max_position_weight": args.max_position_weight,
@@ -1026,12 +1103,21 @@ def main() -> None:
         "results": results,
     }
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps(payload, indent=2) + "\n")
+    args.output.write_text(json.dumps(payload, indent=2, default=_json_ready) + "\n")
     checkpoint.unlink(missing_ok=True)
+    print(goal_table(strategy_comparison))
     print(
-        f"decisions {user_days}; return hits {total_return_hits}/{user_days}; "
-        f"range caps {total_volatility_hits}/{user_days}"
+        procedure_table(
+            [
+                ("Portfolio procedure accuracy", payload["procedure"]["benchmarks"]),
+                ("Research procedure accuracy", payload["research_procedure"]["benchmarks"]),
+            ]
+        )
     )
+    if payload["alternative_comparison"]:
+        print(alternative_table(payload["alternative_comparison"]))
+    if payload["cost_sensitivity"]:
+        print(cost_table(payload["cost_sensitivity"]))
 
 
 if __name__ == "__main__":

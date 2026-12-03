@@ -1,5 +1,7 @@
 # First-30 comparison, 2026-11-06
 
+Archived ranking experiment. For the current paired user-portfolio experiment, see the [project README](../../README.md).
+
 Sessions 2026-07-16 through 2026-08-26. The label is regular-session `(high - low) / low`.
 
 The market ranker uses the frozen 20-feature weights in `configs/screening_research100_llm_live.yaml`. Residual scoring was off, so ranking language-model research did not change the published order.

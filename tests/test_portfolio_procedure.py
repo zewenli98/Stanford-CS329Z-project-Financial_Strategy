@@ -4,6 +4,7 @@ from financial_strategy.portfolio.procedure import (
     company_aliases,
     judge_tool_call,
     mask_rows,
+    procedure_table,
     retrieval_precision,
     score_account_process,
     score_allocation_process,
@@ -42,6 +43,27 @@ def test_masked_lookup_rejects_a_real_ticker() -> None:
         {"sort": "daily_volatility", "descending": False, "limit": 5},
         aliases,
     )[0]
+
+
+def test_procedure_table_prints_scored_rates_and_an_empty_section() -> None:
+    text = procedure_table(
+        [
+            (
+                "Portfolio procedure accuracy",
+                [
+                    {"name": "tool_schema", "source": "BFCL", "accuracy": 0.5, "count": 4},
+                    {"name": "memory_write", "source": "memory", "accuracy": None, "count": 0},
+                ],
+            ),
+            ("Research procedure accuracy", []),
+        ]
+    )
+    assert "tool_schema" in text
+    assert "50.0%" in text
+    assert "n=4" in text
+    assert "n/a" in text
+    assert "Research procedure accuracy" in text
+    assert "(none)" in text
 
 
 def test_process_benchmarks_keep_schema_retrieval_stopping_and_memory_separate() -> None:

@@ -25,6 +25,7 @@ from financial_strategy.adaptive.models import (
     SingleAgentOutput,
     WorkerAction,
 )
+from financial_strategy.adaptive.earnings_evidence import check_earnings_fields
 from financial_strategy.adaptive.tools import OpaqueToolView, ResearchToolError, _plain
 from financial_strategy.config import canonical_json
 from financial_strategy.schemas import Verdict, VerificationReport
@@ -46,6 +47,18 @@ EARNINGS_BASELINE_NOTE = (
     "open already has the typical earnings-day widening in baseline_range (its forecast "
     "rationale says so). Do not add that jump again: judge only whether these results are "
     "more or less surprising than a typical report, and narrow when they are routine. "
+)
+
+
+EARNINGS_FIELDS_NOTE = (
+    "For an earnings or guidance card, fill earnings_fields; otherwise set it to null. "
+    "reported_changes lists disclosed results (metric, direction, comparison_basis) with a "
+    "verbatim quote from a cited span. guidance records the company's own outlook change with "
+    "guidance_quote. vs_expectations says whether results were above, below or in line with "
+    "consensus, analyst estimates or market expectations, with expectations_quote naming that "
+    "expectation. Year-over-year growth, raised guidance or management saying results beat "
+    "its own plan are facts, not evidence of a surprise: leave vs_expectations unknown unless "
+    "a cited quote compares the result with the market's expectation. "
 )
 
 
@@ -231,6 +244,9 @@ def verify_card_deterministic(
         supported_dates.update(
             value for _, value in _date_mentions(text, default_year) if value is not None
         )
+    if card.earnings_fields is not None:
+        quotes = [span.quote for span in card.source_spans]
+        issues.extend(check_earnings_fields(card.earnings_fields, quotes)[0])
     supported_numbers, _ = _fact_numbers("\n".join(source_text), supported_dates, default_year)
     for observation in card.observations:
         numbers, invalid_date = _fact_numbers(observation, supported_dates, default_year)
@@ -524,7 +540,13 @@ class ResearchAgentSuite:
                 "question and whether the range mechanism concerns the coming regular session. "
                 "Uncertain, explicitly labeled impact inferences may be plausible without being "
                 "verified predictions. Do not certify future outcomes. Return PASS only when "
-                "supported; otherwise REVISE with concrete issues or ABSTAIN."
+                "supported; otherwise REVISE with concrete issues or ABSTAIN. "
+                "If earnings_fields is present, check each field against its quote: a "
+                "reported change must match the quoted metric and direction, guidance must be "
+                "the issuer's own outlook change, and vs_expectations other than unknown needs "
+                "a quote comparing the result with consensus or analyst expectations. "
+                "downgrades lists labels the harness already reset because the quote did not "
+                "support them; treat those fields as unknown."
             ),
             "card": card.model_dump(mode="json"),
             "evidence": [span.model_dump(mode="json") for span in card.source_spans],
@@ -594,6 +616,7 @@ class ResearchAgentSuite:
                     "Narrowing is as valid as widening: a catalyst that has already been absorbed, "
                     "a resolved uncertainty, or a quiet calendar supports a negative value. "
                     + EARNINGS_BASELINE_NOTE
+                    + EARNINGS_FIELDS_NOTE
                 ),
                 "question": question.model_dump(mode="json"),
                 "decision_cutoff": self.view.cutoff.isoformat(),
@@ -681,6 +704,11 @@ class ResearchAgentSuite:
                 card.status = "pending"
                 card.version = 2 if repaired else 1
                 issues = verify_card_deterministic(card, question, self.view, read_spans)
+                if not issues and card.earnings_fields is not None:
+                    # Unsupported labels fall back to unknown before the semantic check.
+                    card.earnings_fields = check_earnings_fields(
+                        card.earnings_fields, [span.quote for span in card.source_spans]
+                    )[1]
                 if not issues:
                     issues = self._semantic_issues(card, result.attempts, question, values)
                 if not issues:
@@ -1034,12 +1062,24 @@ class ResearchAgentSuite:
                 "Put how unsure that score is in uncertainty. "
                 "Cite only evidence IDs on that card and return one assessment per card. "
                 + EARNINGS_BASELINE_NOTE
+                + "Each earnings card carries verified earnings_fields. Treat reported_changes "
+                "and guidance as known facts. Only vs_expectations above, below or mixed is "
+                "evidence that the market was surprised; when it is unknown, do not infer a "
+                "surprise from growth or raised guidance alone, and keep any surprise claim "
+                "in rationale labeled as an inference with higher uncertainty. Set "
+                "surprise_evidence to quote_backed only when vs_expectations is above, below or "
+                "mixed, inferred when you still suspect a surprise, otherwise none. "
             ),
             "cards": [
                 {
                     "card_id": card.card_id,
                     "event_type": card.event_type,
                     "observations": [text[:500] for text in card.observations[:4]],
+                    "earnings_fields": (
+                        card.earnings_fields.model_dump(mode="json")
+                        if card.earnings_fields is not None
+                        else None
+                    ),
                     "source_passages": [
                         {
                             "evidence_id": span.evidence_id,
@@ -1063,6 +1103,14 @@ class ResearchAgentSuite:
                     {"card_id": assessment.card_id, "code": "INVALID_SENTIMENT_CITATION"}
                 )
                 continue
+            card = next(c for c in eligible if c.card_id == assessment.card_id)
+            surprise = card.earnings_fields.vs_expectations if card.earnings_fields else "unknown"
+            if assessment.surprise_evidence == "quote_backed" and surprise in {"unknown", "in_line"}:
+                # Sentiment cannot upgrade a surprise the Verifier did not find in a quote.
+                assessment = assessment.model_copy(update={"surprise_evidence": "inferred"})
+                self.forecast_issues.append(
+                    {"card_id": assessment.card_id, "code": "UNVERIFIED_SURPRISE_DOWNGRADED"}
+                )
             self._sentiment_by_card[assessment.card_id] = assessment
             self.sentiment_assessments.append(assessment)
             result.append(assessment)

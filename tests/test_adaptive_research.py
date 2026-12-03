@@ -490,3 +490,38 @@ def test_four_roles_vote_with_equal_weight_and_can_narrow():
         "sentiment": pytest.approx(-0.3),
     }
     assert updated[0].predicted_range == pytest.approx(0.025 * (1 - 0.25))
+
+
+def test_earnings_fields_must_quote_the_cited_span_and_sentiment_cannot_invent_a_surprise():
+    from financial_strategy.adaptive.models import EarningsFields
+
+    view = view_for()
+    card = card_for(view)
+    quote = card.source_spans[0].quote
+    card.earnings_fields = EarningsFields(
+        vs_expectations="above", expectations_quote="EPS beat the consensus estimate."
+    )
+    assert "UNSUPPORTED_EARNINGS_FIELD" in verify_card_deterministic(card, question_for(view), view)
+    card.earnings_fields = EarningsFields(vs_expectations="above", expectations_quote=quote)
+    assert "UNSUPPORTED_EARNINGS_FIELD" not in verify_card_deterministic(
+        card, question_for(view), view
+    )
+
+    card.status = "accepted"
+    card.earnings_fields = EarningsFields()
+    suite = ResearchAgentSuite(LocalClient(), view)
+    claim = SentimentAssessment(
+        card_id=card.card_id,
+        evidence_ids=[card.source_spans[0].evidence_id],
+        surprise_evidence="quote_backed",
+        uncertainty=0.2,
+        rationale="Claims a beat.",
+    )
+    suite.client = SimpleNamespace(
+        generate=lambda *a, **k: SimpleNamespace(response={"assessments": [claim.model_dump()]})
+    )
+    [result] = suite.analyze_sentiment([card])
+    assert result.surprise_evidence == "inferred"
+    assert {"card_id": card.card_id, "code": "UNVERIFIED_SURPRISE_DOWNGRADED"} in (
+        suite.forecast_issues
+    )

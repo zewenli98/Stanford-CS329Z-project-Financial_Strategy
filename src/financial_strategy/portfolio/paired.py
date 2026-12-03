@@ -22,9 +22,9 @@ from scipy.stats import spearmanr
 LLM_ARMS = ("llm_with_range", "llm_baseline_range", "llm_history_only", "llm_history_repeat")
 RULE_ARMS = ("cash", "buy_hold", "historical_screen")
 ARMS = (*LLM_ARMS, *RULE_ARMS)
-# B, A and buy-and-hold. B0, A', cash and the historical screen stay available
-# through --arms.
-DEFAULT_ARMS = ("llm_with_range", "llm_history_only", "buy_hold")
+# A and B, the paired arms every report compares; buy_hold is the no-trade reference.
+PAIRED_ARMS = ("llm_history_only", "llm_with_range")
+DEFAULT_ARMS = (*PAIRED_ARMS, "buy_hold")
 # (name, treatment, control). Each contrast is reported only when both arms ran.
 CONTRASTS = (
     ("research_vs_history", "llm_with_range", "llm_history_only"),
@@ -89,7 +89,91 @@ def execute_open(
     # Distance to the user's goals. Positive means the goal was met with room to spare.
     record["return_gap"] = record["excess_return"] - user["excess_return"]
     record["range_gap"] = cap - width
+    # Record only: what the day would look like after paying a cost on every stock
+    # bought or sold. Cash moves are free. The account itself still trades cost-free.
+    traded = math.fsum(abs(q) * opens[s] for s, q in trades.items())
+    record["traded_dollars"] = traded
+    record["cost_sensitivity"] = cost_sensitivity(record, traded, start, end, user)
     return {"shares": shares, "cash": cash}, filled, record
+
+
+COST_BPS = (0, 5, 10)
+
+
+def cost_sensitivity(record, traded, start, end, user):
+    out = {}
+    for bp in COST_BPS:
+        ret = (end - traded * bp / 10_000) / start - 1.0
+        excess = ret - record["index_return"]
+        return_hit = bool(excess >= user["excess_return"])
+        out[str(bp)] = dict(
+            cost_dollars=traded * bp / 10_000,
+            portfolio_return=ret,
+            return_gap=excess - user["excess_return"],
+            return_hit=return_hit,
+            both_hit=return_hit and record["volatility_hit"],
+        )
+    return out
+
+
+def cost_summary(rows):
+    """Joint hit and return under 0/5/10 bp on traded stock dollars, per arm and B-A."""
+    report = {}
+    arms = sorted({r["strategy"] for r in rows if "cost_sensitivity" in r})
+    for arm in arms:
+        arm_rows = [r for r in rows if r["strategy"] == arm and "cost_sensitivity" in r]
+        report[arm] = {
+            bp: dict(
+                account_days=len(arm_rows),
+                joint_hit_rate=mean(r["cost_sensitivity"][bp]["both_hit"] for r in arm_rows),
+                return_hit_rate=mean(r["cost_sensitivity"][bp]["return_hit"] for r in arm_rows),
+                mean_return=mean(r["cost_sensitivity"][bp]["portfolio_return"] for r in arm_rows),
+                mean_cost_dollars=mean(r["cost_sensitivity"][bp]["cost_dollars"] for r in arm_rows),
+            )
+            for bp in map(str, COST_BPS)
+        }
+        report[arm]["mean_traded_dollars"] = mean(r["traded_dollars"] for r in arm_rows)
+    a, b = PAIRED_ARMS
+    if a in report and b in report:
+        key = lambda r: (r["session"], r["starting_portfolio_id"], r["user"])  # noqa: E731
+        left = {key(r): r for r in rows if r["strategy"] == a and "cost_sensitivity" in r}
+        right = {key(r): r for r in rows if r["strategy"] == b and "cost_sensitivity" in r}
+        pairs = [(left[k], right[k]) for k in sorted(left.keys() & right.keys())]
+        if pairs:
+            report["forecast_minus_history"] = {
+                bp: dict(
+                    pairs=len(pairs),
+                    joint_hit_delta=mean(
+                        int(y["cost_sensitivity"][bp]["both_hit"])
+                        - int(x["cost_sensitivity"][bp]["both_hit"])
+                        for x, y in pairs
+                    ),
+                    return_delta=mean(
+                        y["cost_sensitivity"][bp]["portfolio_return"]
+                        - x["cost_sensitivity"][bp]["portfolio_return"]
+                        for x, y in pairs
+                    ),
+                )
+                for bp in map(str, COST_BPS)
+            }
+    return report
+
+
+def cost_table(report):
+    lines = ["Trading-cost sensitivity (record only; accounts trade cost-free)"]
+    for arm, data in report.items():
+        if arm == "forecast_minus_history":
+            parts = [
+                f"{bp}bp {100 * row['joint_hit_delta']:+.1f} pp" for bp, row in data.items()
+            ]
+            lines.append("  B - A both goals: " + ", ".join(parts))
+            continue
+        parts = [
+            f"{bp}bp both {data[bp]['joint_hit_rate']:.1%} ret {data[bp]['mean_return']:+.3%}"
+            for bp in map(str, COST_BPS)
+        ]
+        lines.append(f"  {arm}: " + " | ".join(parts))
+    return "\n".join(lines)
 
 
 GAP_FIELDS = ("return_gap", "range_gap")
@@ -314,3 +398,23 @@ def headline(strategy_comparison: dict, forecast_skill: dict | None = None) -> d
     if forecast_skill is not None:
         out["intermediate_forecast_accuracy"] = forecast_skill
     return out
+
+
+def goal_table(comparison_result):
+    """Terminal view of the same paired estimates saved in the report."""
+    contrast = comparison_result["contrasts"].get("research_vs_history")
+    if contrast is None:
+        return "A/B comparison requires llm_history_only (A) and llm_with_range (B)."
+    control, signal = (comparison_result["strategies"][arm] for arm in PAIRED_ARMS)
+    lines = [
+        f"Matched account-days: {contrast['pairs']} across {contrast['sessions']} sessions",
+        f"{'Goal':<16} {'A history':>12} {'B +forecast':>12} {'Paired B-A':>12}",
+    ]
+    for label, rate, hit in (
+        ("Both goals", "joint_hit_rate", "both_hit"),
+        ("Return target", "return_hit_rate", "return_hit"),
+        ("Range cap", "range_hit_rate", "volatility_hit"),
+    ):
+        delta_pp = 100 * contrast[hit]["delta"]
+        lines.append(f"{label:<16} {control[rate]:>12.1%} {signal[rate]:>12.1%} {delta_pp:>+9.1f} pp")
+    return "\n".join(lines)

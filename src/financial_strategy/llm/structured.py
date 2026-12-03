@@ -6,7 +6,7 @@ from copy import deepcopy
 
 from pydantic import BaseModel
 
-WORKER_WIRE_VERSION = "single_action_grounded_v3"
+WORKER_WIRE_VERSION = "single_action_grounded_v4"
 
 
 COMPANY_WIRE_VERSION = "closed_company_v1"
