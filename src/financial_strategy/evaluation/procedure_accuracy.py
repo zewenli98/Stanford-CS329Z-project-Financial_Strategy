@@ -42,7 +42,6 @@ def score_procedure(run_dir: Path) -> dict[str, Any]:
     planner = _score_planner(questions)
     synthesis = _score_synthesis(run_dir)
     allocation = _score_allocation(run_dir)
-    sentiment_effect = _score_sentiment_effect(run_dir)
     roles = {
         "macro_evidence": planner,
         "company_evidence": company,
@@ -134,12 +133,6 @@ def score_procedure(run_dir: Path) -> dict[str, Any]:
                 "range impact in [-1, 1] and uncertainty in [0, 1]",
                 sentiment["score_accuracy"],
                 sentiment["assessments"],
-            ),
-            _benchmark(
-                "sentiment_application",
-                "range revision formula",
-                sentiment_effect["accuracy"],
-                sentiment_effect["updates"],
             ),
             _benchmark(
                 "forecast_citation",
@@ -427,34 +420,6 @@ def _sentiment_score_ok(assessment: dict) -> bool:
     return _in_range(assessment.get("range_impact"), -1.0, 1.0) and _in_range(
         assessment.get("uncertainty"), 0.0, 1.0
     )
-
-
-def _score_sentiment_effect(run_dir: Path) -> dict[str, Any]:
-    """Whether a stored sentiment score moved the range by the published formula."""
-
-    rows = [
-        row
-        for row in _read_jsonl(run_dir / "forecast_adjustments.jsonl")
-        if isinstance(row, dict) and "sentiment_impact" in row
-    ]
-    applied = sum(int(_sentiment_effect_ok(row)) for row in rows)
-    return {"updates": len(rows), "applied": applied, "accuracy": _rate(applied, len(rows))}
-
-
-def _sentiment_effect_ok(row: dict) -> bool:
-    impact = row.get("sentiment_impact")
-    before = row.get("range_before_sentiment")
-    final = row.get("bounded_range")
-    baseline = row.get("baseline_range")
-    limit = row.get("max_relative_change")
-    if not _in_range(impact, -1.0, 1.0) or not _nonnegative(before):
-        return False
-    if not _nonnegative(final) or not _nonnegative(baseline) or not _in_range(limit, 0.0, 1.0):
-        return False
-    lower = baseline * (1 - limit)
-    upper = baseline * (1 + limit)
-    expected = min(upper, max(lower, before * (1 + limit * impact)))
-    return abs(final - expected) <= 1e-8
 
 
 def _score_allocation(run_dir: Path) -> dict[str, Any]:

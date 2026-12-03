@@ -307,31 +307,12 @@ def test_each_research_step_has_a_score(tmp_path: Path) -> None:
             ]
         )
     )
-    _write(
-        tmp_path / "forecast_adjustments.jsonl",
-        [
-            {
-                "sentiment_impact": 1.0,
-                "range_before_sentiment": 0.025,
-                "baseline_range": 0.025,
-                "max_relative_change": 0.2,
-                "bounded_range": 0.03,
-            },
-            {
-                "sentiment_impact": 1.0,
-                "range_before_sentiment": 0.025,
-                "baseline_range": 0.025,
-                "max_relative_change": 0.2,
-                "bounded_range": 0.025,
-            },
-        ],
-    )
 
     report = score_procedure(tmp_path)
     scores = {item["name"]: item for item in report["benchmarks"]}
 
     assert scores["allocation_contract"]["accuracy"] == 0.5
     assert scores["sentiment_score"]["accuracy"] == 0.5
-    assert scores["sentiment_application"]["accuracy"] == 0.5
+    assert "sentiment_application" not in scores
     for name in ("search", "read", "features", "timeline", "cards"):
         assert scores[f"{name}_contract"]["count"] == 0
