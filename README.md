@@ -1,91 +1,95 @@
-# Financial Strategy · 标普 100 用户组合调仓实验
+# Financial Strategy · Rebalancing S&P 100 portfolios for individual investors
 
-**给同一个组合模型多看一份盘前振幅预测，能否让用户更经常同时达到收益目标和风险上限？** 项目把每个用户的起始账户复制成 A、B 两份，在相同交易日做历史模拟。A 根据用户目标、持仓、现金、账户历史和历史行情调仓；B 额外看到标普 100 个股的预测振幅和排名。两份账户分别结转，最终比较 B 减 A 的联合达标率差。
+[中文版](readme.zhongwen.md)
 
-## 从一个用户的账户看完整流程
+**Does giving the same portfolio model a premarket forecast of each stock’s intraday range help more users meet both their return target and their risk limit?** The experiment gives each user two copies of the same starting account and runs them over the same historical trading days. Arm A rebalances using the user’s goals, holdings, cash, account history, and historical market data. Arm B also sees the forecast range and rank for each S&P 100 stock. Each account carries its own positions forward. The primary result is the difference between B and A in the percentage of account-days that meet both goals.
+
+## The workflow from one user’s account
 
 ```mermaid
 flowchart TD
-    U["用户提出目标：日收益比标普 500 高（或低）多少，日振幅最多比指数宽（或窄）多少"]
-    U --> Q["怎样调仓才能同时满足收益目标和风险上限？"]
-    Q --> K["控制风险需要先预测目标日每只股票的振幅"]
-    K --> F["过去 20 日平均振幅，截止前有财报则乘财报系数"]
-    F --> E{"截止前有符合条件的财报？"}
-    E -->|无| S["发布全池预测振幅及排名"]
-    E -->|有| R1["研究员：取证，财报卡分开填写事实与超预期证据"]
-    R1 --> R2["核验员：逐项核对引文；引文不支持的超预期标签降为 unknown"]
-    R2 --> R3["情感子代理：区分有引文支持的意外与推测的意外"]
-    R3 --> R4["预测子代理：提出修正；有意见的角色等权汇总，核验员不投票"]
+    U["User sets a daily return target and range cap relative to the S&P 500"]
+    U --> Q["Which portfolio could meet both goals?"]
+    Q --> K["Estimate each stock’s range for the target session"]
+    K --> F["Start with the 20-day mean range and apply the earnings multiplier when eligible"]
+    F --> E{"Eligible earnings release before the cutoff?"}
+    E -->|No| S["Publish forecast ranges and ranks for the full universe"]
+    E -->|Yes| R1["Researcher records reported facts and evidence of an earnings surprise separately"]
+    R1 --> R2["Verifier checks each quote and marks unsupported surprise labels as unknown"]
+    R2 --> R3["Sentiment agent distinguishes quoted evidence of a surprise from inference"]
+    R3 --> R4["Forecast agent proposes revisions. Average available role estimates with equal weights. The verifier checks evidence only."]
     R4 --> S
-    U --> A["A 组：用户目标 + 账户 + 历史行情"]
-    U --> B["B 组：同样输入 + 预测振幅和排名"]
-    S -->|额外输入| B
-    U --> BH["buy_hold 对照：持有初始股数不交易"]
-    A --> W["组合模型分别提交目标权重"]
+    U --> A["Arm A uses goals, account state, and market history"]
+    U --> B["Arm B uses the same inputs plus forecast ranges and ranks"]
+    S -->|Additional input| B
+    U --> BH["buy_hold control keeps the initial shares throughout"]
+    A --> W["The portfolio model submits target weights separately for each arm"]
     B --> W
-    W --> T["按原 A/B 规则以四价均值成交，零费用"]
+    W --> T["Simulate fills at the average of open, high, low, and close with zero fees"]
     BH --> G
-    T --> G["回到用户：收盘后判断收益和振幅是否达标、差多少"]
-    G --> M["B 减 A 的联合达标率差（按交易日重抽样区间）"]
-    T --> H["各自结转持仓、现金和记忆，进入下一交易日"]
-    W -.->|只记录| C["原仓、半调仓、模型提案三方案同日同价评分"]
-    C -.-> I["逐股振幅修正贡献：哪只股票影响最大，方案是否从达标变超限或反过来"]
+    T --> G["After the close, score each goal and measure the gap"]
+    G --> M["Compare B and A on joint hit rate, resampling by trading day"]
+    T --> H["Carry each account’s holdings, cash, and memory into the next session"]
+    W -.->|Report only| C["Score holding, rebalancing halfway, and following the model at the same prices"]
+    C -.-> I["Identify the largest stock-level range revision contribution and any crossing of the user’s cap"]
     S -.-> I
-    T -.->|只记录| X["0/5/10 bp 成本敏感度：按实际买卖额扣费，重算收益与联合达标"]
+    T -.->|Report only| X["Recalculate return and joint hits with fees of 0, 5, or 10 basis points on traded value"]
     C -.-> X
 ```
 
-### 用户先定目标，模型再选仓位
+### User goals and starting accounts
 
-研究和交易使用冻结的 **标普 100** 股票池，**标普 500 指数**提供收益和风险的比较基准。用户给出相对指数的日收益目标与振幅余量。例如，若某位进取型用户要求收益高出指数 0.2 个百分点，并接受振幅比指数宽 0.9 个百分点，当天指数收益为 0.3%、振幅为 1.0%，该用户就需要组合收益至少 0.5%、组合振幅至多 1.9% 才算联合达标。模型在盘前只知道用户给的差值，当天指数实绩在收盘后用于评分。
+Research and trading use a frozen **S&P 100** stock universe. The **S&P 500 index** is the benchmark for both goals. Users specify how far above or below the index their return target and range cap should be. For example, suppose a user wants to beat the index return by 0.2 percentage points and allows a range 0.9 points wider than the index. On a day when the index returns 0.3% with a 1.0% range, the portfolio must return at least **0.5%** with a range of at most **1.9%** to meet both goals. Before the open, the model knows the user’s offsets. Scoring uses the actual index values after the close.
 
-| 默认设置 | 对用户账户意味着什么 |
+| Default setting | What it means for the user |
 |---|---|
-| 10 组起始组合 | 按过去 60 个交易日的历史振幅分五档，每档取一只股票。每组 10 万美元，五只股票各投入 2 万美元，允许零碎股。 |
-| 每组 50 个目标用户 | 10 个保守型、40 个进取型。同组用户首日拿到相同股数和现金，之后按各自目标调仓。 |
-| 每批 10 人 | 每个实验组、每个起始组合每天分 5 批调用组合模型。每位用户有自己的持仓和记忆，批次仅用于合并请求。 |
-| 3 个交易日、A/B 两组 + buy_hold | 共 1,500 个配对账户日，A、B 各做 1,500 次用户决策，合计 300 个组合模型批次。每批可有多轮工具调用。buy_hold 持有初始股数不调仓，不调用模型。 |
-| 最多持有 5 只，单股目标权重最高 40% | 两组都可从同一股票池中行情合格的股票选仓，其余资金留为现金。排名第 1 表示预计振幅最大，排名不限制买入资格。 |
+| 10 starting portfolios | Group stocks into five bands by historical range over the preceding 60 sessions and pick one stock from each band. Each portfolio starts with $100,000 split equally across the five stocks ($20,000 each). Fractional shares are allowed. |
+| 50 user profiles per starting portfolio | Ten conservative and 40 aggressive profiles begin with identical shares and cash within each starting portfolio. Their accounts then follow their own goals. |
+| 10 users per model batch | Each arm processes five batches per starting portfolio per day. Batching groups requests. Each user keeps separate holdings and memory. |
+| 3 trading days, arms A and B, plus buy_hold | The default run produces 1,500 paired account-days. A and B each make 1,500 user decisions across 300 portfolio-model batches in total. A batch can include several tool calls. The buy_hold control keeps the initial shares throughout and uses no model calls. |
+| Up to 5 stocks and a 40% target weight per stock | Both arms may select any stock with eligible market data in the shared universe and hold the balance in cash. Rank 1 denotes the widest forecast range. Stocks at any rank are eligible for purchase. |
 
-### 一天里，什么时候能看到什么
+### What the model knows and when
 
-1. **盘前读账户。** 读取上一收盘的持仓、净值、现金和此前已评分的账户记忆。价格特征截至上一已结束的交易日。
-2. **每天准备一份预测。** 研究证据截止目标交易日开盘前 30 分钟，常规交易日为纽约时间 09:00。每只股票从过去 20 个交易日平均振幅起步。符合条件的盘前或前夜财报会调整基准；默认只在有符合条件财报的交易日启动研究子代理。其余日期沿用基准预测。
-3. **分别调仓。** 同一个组合模型分别为 A、B 提交目标权重。B 可参考预测振幅及其全池排名。逐股解释单独留给研究者查看。
-4. **盘中模拟成交。** 默认成交价为目标日每只股票的四价均值 `(开盘 + 最高 + 最低 + 收盘) / 4`。这是回测的成交假设，目标权重在开盘前已确定。可用 `--fill-price open` 改为开盘价。两组采用相同规则，均允许现金和零碎股，交易费用设为零；另记录 0/5/10 个基点的成本敏感度，见下文。
-5. **收盘后评分、结转。** 日收益用本日收盘净值除以上一收盘净值再减 1，含旧仓到成交时的盈亏。组合风险用成交权重加权的个股日振幅估计，个股振幅为 `(最高 − 最低) / 最低`，现金计零。该指标是用日线计算的近似值。两组各自把新股数、现金和结果带入次日。
+1. **Read the account before the open.** Load holdings, net asset value (NAV), and cash as of the previous close, together with previously scored account history. Price features use completed sessions through that close.
+2. **Prepare one forecast for the day.** The research cutoff is 30 minutes before the target session opens (09:00 New York time on a regular trading day). Each stock starts with its mean range over the previous 20 sessions. A qualifying earnings release before the open or after the previous close adjusts that baseline. By default, research agents run on sessions with qualifying releases. Other sessions use the baseline forecast.
+3. **Rebalance each account.** The same portfolio model submits target weights separately for A and B. B can consult forecast ranges and full-universe ranks. Stock-level explanations are available separately for researchers.
+4. **Simulate execution.** The default backtest fills each stock at `(open + high + low + close) / 4` for the target day. The model sets its target weights before the open. Use `--fill-price open` for fills at the opening price. Both arms follow the same rules, allow cash and fractional shares, and pay zero fees in the main simulation. A separate calculation measures sensitivity to costs of 0, 5, and 10 basis points.
+5. **Score after the close and carry the account forward.** Daily return is closing NAV divided by previous closing NAV, minus one. This includes gains or losses on the existing holdings up to execution. The portfolio range is a daily-bar approximation calculated by weighting each stock’s `(high − low) / low` by its weight at execution. Cash contributes zero. Each arm carries its resulting shares, cash, and account record into the next day.
 
-## 同一天，换多少仓更容易同时达标？
+## How much rebalancing helps a user meet both goals?
 
-每个 A、B 账户提交仓位后，程序从它自己的成交前账户记录三个方案。**原仓**保持股数和现金；**半调仓**取上一收盘权重与模型可执行目标权重的中点，包括现金；**模型提案**直接复用主路径的实际成交结果。比如原持股 30%、模型目标 10%，半调仓的目标就是 20%。主账户照原逻辑成交，只有它的结果会传到次日。
+After each A or B account submits its weights, the experiment compares three choices from that account’s own pre-trade position. **Hold** keeps the current shares and cash. **Half rebalance** takes the midpoint between the previous closing weights and the model’s executable target weights, including cash. For example, if a stock starts at 30% and the model proposes 10%, the halfway target is 20%. **Model proposal** uses the actual simulated fill from that arm. Only the executed account carries forward.
 
-盘前用各组可见的数据比较预计收益、振幅余量和换手；收盘后用同一成交价与同一市场实绩给三方案评分。终端在 A/B 主表后按组列出三方案的同时达标率、收益达标率、振幅达标率和可比账户日数。换股时中点可能包含超过 5 只股票；这类理论结果仍可查，三方案同样本表仅纳入三者均合规且可评分的账户日。另列全体可评分账户上的“模型提案减原仓”，以免错过大量换股日。[方案与报告字段](docs/portfolio_rebalance_workflow.md#三种调仓方案的旁路比较)
+Before the open, the comparison uses the information available to each arm to estimate return, headroom under the range cap, and turnover. After the close, all three plans are scored using the same fill prices and market outcomes. The terminal prints each plan’s joint, return, and range hit rates by arm, along with the number of comparable account-days. When the model replaces stocks, the halfway portfolio can exceed the five-stock limit. Its hypothetical result remains available. The three-way table includes account-days when all three plans satisfy the constraints and can be scored. A separate model-minus-hold comparison includes every account-day where those two endpoints can be scored, including stock replacement days. [Plan definitions and report fields](docs/portfolio_rebalance_workflow.md#三种调仓方案的旁路比较)
 
-每个方案还有一份 `range_revision_impact`。保持该方案权重和盘前风险上限固定，先代入**财报调整后的研究前振幅基准**，再代入**发布的最终振幅**。每只股票的贡献为 `权重 ×（最终振幅 − 基准振幅）`。例如，20% 仓位从 4.23% 修正为 4.40%，组合预计振幅上升约 **0.034 个百分点**。报告列出绝对影响最大的股票（含并列）、带符号贡献以及组合是否跨过上限。还会逐股检查：如果只撤回这只股票的修正，组合的预计达标状态会不会改变。同一组权重再对照用户收盘后实际被评分的上限判断一次（`realized_cap_transition`），汇总表列出每个方案里最常成为最大贡献的股票，以及状态翻转时的最大贡献股票。A 组的这项比较发生在模型提交之后，研究预测只用于事后查看。两组实际达标率仍由收盘后的真实行情给出。
+Each plan records `range_revision_impact`. Holding its weights and premarket risk cap fixed, the calculation compares the **earnings-adjusted baseline before agent research** with the **final published range forecast**. Each stock contributes `weight × (final range − baseline range)`. For example, revising a 20%-weight stock’s range from 4.23% to 4.40% raises the portfolio’s estimated range by **0.034 percentage points**. The report identifies the largest absolute contributors (including ties), their signed contributions, and whether the portfolio crosses the cap in either direction. It also checks whether reverting just one stock’s revision changes the portfolio’s status.
 
-## 交易成本会不会改变结论？
+The report repeats the comparison with the same weights against the cap actually used to score the user after the close (`realized_cap_transition`). For each plan, the summary lists the stocks that most often contributed the largest revision, both overall and when the status changed. Arm A’s proposal is already submitted when this diagnostic uses the research forecast. Both arms’ actual hit rates use realized market data.
 
-账户按零费用成交，但每个账户日另记 `traded_dollars`：按成交价计的个股买入额加卖出额，现金进出不计。`cost_sensitivity` 分别按 0、5、10 个基点扣除 `traded_dollars × 费率`，重算日收益、收益达标和联合达标；振幅不变。报告给出每组三档费率下的达标率、B 减 A 的配对差，以及原仓、半调仓、模型提案在三档费率下的联合达标率。B 若换手更多，5–10 个基点就可能抹掉它的优势，这一项用来检查这一点。扣费结果只做记录，不改变主表，也不传到次日。
+## How sensitive are the results to trading costs?
 
-## 怎样查一只股票的预测
+The main accounts trade with zero fees. Each account-day also records `traded_dollars`, the sum of equity purchases and sales at fill prices, excluding cash movements. At 0, 5, and 10 basis points, `cost_sensitivity` deducts `traded_dollars × fee rate` and recalculates daily return, return hits, and joint hits. The range calculation uses the same holdings at each fee rate. The report gives each arm’s hit rates, the paired B-minus-A difference, and the joint hit rates for the hold, half-rebalance, and model plans at each fee level. This checks whether greater turnover could erase an advantage for B at 5–10 basis points. Fee-adjusted outcomes appear only in this comparison. The main results and the following day’s accounts use zero fees.
 
-新生成的研究运行按股票写入 `event_context.json`。沿着三个字段可以复核 B 所看到的数值：
+## How to inspect a stock’s forecast
 
-| 字段 | 回答的问题 |
+New research runs write a per-stock record to `event_context.json`. Three fields explain the numbers B sees.
+
+| Field | What to look for |
 |---|---|
-| `market_baseline` | 历史振幅是多少？财报有没有调高基准？研究前排第几？ |
-| `event_context` | 最终预测引用了哪些核验卡？原文是什么、何时可得？研究员观察到什么，情感子代理怎样判断振幅影响及不确定性？ |
-| `ranking_impact` | 发布的振幅与名次各变了多少？记录了哪些角色的修正意见？ |
+| `market_baseline` | The stock’s historical range, any earnings adjustment to its baseline, and its rank before agent research. |
+| `event_context` | The verified evidence cards cited by the final forecast, their source quotes and availability times, the researcher’s observations, and the sentiment agent’s assessment of range impact and uncertainty. |
+| `ranking_impact` | Changes in the published range and rank, and the revisions proposed by individual roles. |
 
-**研究员在财报卡上就把事实和超预期分开。** `earnings_fields` 中，`reported_changes` 记披露的数值与同比、环比变化，`guidance` 记公司自己的指引变化，`vs_expectations` 记相对一致预期、分析师预估的高于、符合或低于。每一项都要附上已核验原文中的逐字引文。核验员发现引文不在原文里就打回该卡；引文存在但不支持标签时，把 `vs_expectations` 降为 `unknown`（指引降为 `not_stated`），并写入 `downgrades`。情感子代理据此标注 `surprise_evidence`：只有核验后的 `vs_expectations` 显示意外时才能写 `quote_backed`，否则代码把它改为 `inferred`。
+**The researcher records reported facts and evidence of an earnings surprise separately.** In an earnings card’s `earnings_fields`, `reported_changes` holds disclosed figures and year-over-year or quarter-over-quarter changes. The `guidance` field records changes to the company’s own outlook. The `vs_expectations` field records whether a metric came in above, in line with, or below consensus or analyst estimates. Each field requires a verbatim quote from verified source text. The verifier rejects the card if the quote cannot be found. If the quote exists but does not support the label, the verifier downgrades `vs_expectations` to `unknown` or guidance to `not_stated` and logs the change in `downgrades`. The sentiment agent labels `surprise_evidence` as `quote_backed` only when the verified comparison supports a surprise. Otherwise the code changes that label to `inferred`.
 
-同一研究目录中的 `earnings_evidence.json` 专门回答“财报说了什么，有没有说它超过市场预期”。`verified_fields` 是上面核验后的研究员字段；另有一份独立的规则扫描结果作对照。按股票和卡号查看 `quote_backed_fields`：披露数值、同比变化、公司指引与市场预期比较分别标注，包含逐字引文、位置、来源和可用时间。只有在合格引文里明确比较同一指标与市场预期，才记录高于、符合或低于预期。同比增长、上调公司指引、模型推测有惊喜，都不能单独证明超预期。无法从受支持句式核实则记 `unknown`。原卡观察与研究推断保留各自字段。
+The same research directory contains `earnings_evidence.json`. Its `verified_fields` hold the researcher’s fields after verification. An independent rules-based scan provides a cross-check. Look up `quote_backed_fields` by stock and card ID to find reported figures, year-over-year changes, guidance, and comparisons with market expectations. Each entry includes the exact quote, its location, source, and availability time. A label of above, in line with, or below expectations requires an eligible quote that explicitly compares the same metric with market expectations. Growth from a year earlier, an increase in company guidance, or a model’s inference alone leaves the surprise unverified. When the scan cannot verify the comparison from a supported wording, it records `unknown`. Original card observations and research inferences have separate fields.
 
-研究员提取原文，核验员检查证据，情感子代理判断证据让振幅变宽还是变窄，预测子代理提出修正。代码对可用的角色意见等权汇总；核验员负责证据准入。股票自己的振幅预测不变时，也可能因其他股票改变而移动名次。研究配置、投票细节和历史预测实验见[振幅研究说明](docs/adaptive-range-v1.md)。
+The researcher extracts the source text, the verifier checks the evidence, the sentiment agent assesses whether the evidence points to a wider or narrower range, and the forecast agent proposes a revision. The code gives equal weight to the role estimates available for aggregation. The verifier determines which evidence is admissible. A stock’s rank can move when other stocks’ forecasts change, even if its own forecast stays the same. [Research configuration, voting rules, and historical forecasting experiments](docs/adaptive-range-v1.md)
 
-## 运行和读结果
+## Run the experiment and read the results
 
-从项目根目录运行。需要 Python 3.12+、`uv`、本地行情与证据归档 `data/2023-11-01_2026-10-30/`，以及环境变量或项目 `.env` 中的 `OPENROUTER_API_KEY`。首次准备归档时生成财报事件索引。
+Run these commands from the project root. The experiment requires Python 3.12+, `uv`, the local market and evidence archive at `data/2023-11-01_2026-10-30/`, and an `OPENROUTER_API_KEY` in the environment or the project’s `.env` file. Generate the earnings event index when preparing the archive for the first time.
 
 ```bash
 uv sync --extra dev
@@ -93,14 +97,14 @@ uv run python scripts/label_earnings.py
 uv run python scripts/run_llm_portfolio_rebalance.py
 ```
 
-正式实验会调用模型。已有报告可离线查看配对结果：
+Running the experiment calls the models. To inspect the paired results from an existing report offline, run the following command.
 
 ```bash
 uv run python scripts/run_portfolio_benchmark.py --report runs/llm_portfolio_next_open.json
 ```
 
-`runs/llm_portfolio_next_open.json` 是沿用的默认文件名。实际成交规则以报告的 `execution` 字段为准。先看 **Both goals** 一行的 **Paired B-A**，正值表示该窗口内 B 的联合达标率更高，单位是百分点。再看单项收益和振幅达标率，了解差异来自哪一项。相同交易日的账户共享行情，报告按交易日重抽样计算区间。
+The default filename `runs/llm_portfolio_next_open.json` is retained for compatibility. Check the report’s `execution` field for the fill rule actually used. Start with **Paired B-A** on the **Both goals** row. A positive value is the number of percentage points by which B’s joint hit rate exceeded A’s during the evaluation window. Then check the separate return and range hit rates to see which goal accounts for the difference. Accounts trading on the same day share market conditions, so the report resamples whole trading days to compute the interval.
 
-达标率后面会打印流程 accuracy，离线查看同一份报告时也会打印。组合流程写在 `procedure.benchmarks`，研究流程写在 `research_procedure.benchmarks`。每一项是该步骤做对的次数除以检查次数，例如工具参数是否符合合同、角色是否打开指定档案、成交和评分是否与公式一致。没有可检查的步骤时显示 `n/a`，研究没有跑过时研究段为 `(none)`。这项不表示收益或振幅预测准不准。
+The terminal also prints procedure accuracy after the hit rates, including when reading a report offline. Portfolio checks appear in `procedure.benchmarks` and research checks in `research_procedure.benchmarks`. Each score divides successful checks by the number performed. Examples include whether tool arguments matched their specification, whether a role opened the assigned file, and whether fills and scores followed their formulas. A step with no applicable checks shows `n/a`. The research section shows `(none)` when research did not run. These scores measure how faithfully the procedure was executed. Return and range forecast performance are evaluated separately.
 
-完整账户参数、可选对照、报告字段与复现实验命令见[每日调仓流程](docs/portfolio_rebalance_workflow.md)。
+For all account parameters, optional controls, report fields, and reproduction commands, see the [daily rebalancing workflow](docs/portfolio_rebalance_workflow.md).
