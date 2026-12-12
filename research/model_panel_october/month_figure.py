@@ -5,6 +5,7 @@ from pathlib import Path
 import matplotlib
 
 matplotlib.use("Agg")
+matplotlib.rcParams["axes.unicode_minus"] = False
 import matplotlib.dates as mdates
 import matplotlib.pyplot as plt
 import pandas as pd
@@ -17,13 +18,13 @@ def main():
     f = f[f.metric == "joint"].copy()
     f["when"] = pd.to_datetime(f.month + "-15")
     configs = [
-        ("native_free_cash_0bp", "Free cash, zero fees", "#00786f", "o"),
+        ("native_free_cash_0bp", "Flexible cash, zero fees", "#00786f", "o"),
         ("matched_cash20_5bp", "20% cash, 5 bp", "#9b4d32", "s"),
     ]
     fig, axes = plt.subplots(2, 1, figsize=(10.5, 6.8), sharex=True, layout="constrained")
     rows = [
-        ("FDA_low_H20_minus_low120", "Low-range allocator with 20-day history", True),
-        ("Rosina_B_minus_low120", "Rosina manager with premarket forecasts", False),
+        ("FDA_low_H20_minus_low120", "Low-range rule with 20-day history (H20)", True),
+        ("Rosina_B_minus_low120", "Luna B with premarket forecasts", False),
     ]
     for ax, (key, title, connected) in zip(axes, rows, strict=True):
         data = f[f.comparison == key]
@@ -49,7 +50,7 @@ def main():
         ax.set_axisbelow(True)
         coverage = f"{data.month.nunique()} matched months"
         if key == "Rosina_B_minus_low120" and len(set(data.groupby("protocol").size())) > 1:
-            coverage = "7 free-cash months, 6 fixed-cash months"
+            coverage = "7 flexible-cash months, 6 fixed-cash months"
         ax.set_title(f"{title}  ·  {coverage}", loc="left", fontsize=12)
         ax.set_ylabel("Joint-hit difference (pp)")
         ax.spines[["top", "right"]].set_visible(False)
@@ -63,6 +64,9 @@ def main():
         fontweight="bold",
     )
     fig.savefig(HERE / "monthly_comparisons.png", dpi=165, bbox_inches="tight")
+    # The paper includes this vector version, which uses the standard PDF fonts.
+    with matplotlib.rc_context({"pdf.use14corefonts": True, "pdf.compression": 9}):
+        fig.savefig(HERE / "monthly_comparisons.pdf", bbox_inches="tight")
     plt.close(fig)
 
 
