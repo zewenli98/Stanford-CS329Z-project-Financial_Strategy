@@ -1,0 +1,119 @@
+{
+  "authorization_usd": 50,
+  "separate_from_previous_study": true,
+  "stage_ceilings_usd": {
+    "E1_manager_panel": 27.07,
+    "E3_signal_controls": 11.71,
+    "E6_masking_probe": 1.55,
+    "E7_researcher": 1.92,
+    "E8_E9_architecture": 4.88,
+    "E10_November_native": 2.87
+  },
+  "cap_revision": "After the E6 paired smoke and receipts for 301 responses, a persistent database reservation trigger released $2 of the original $4 E6 maximum for the independent E7 researcher ledger. The overall maximum remains $50.",
+  "rule": "Each live stage uses its own request ledger. Unknown receipts retain the complete pre-call reservation. The old study and frozen outputs are read-only.",
+  "primary_calendar": "October 2026, all 22 sessions, 50 original user profiles, original OHLC4 execution",
+  "other_windows": "Use the published chronology and explicitly distinguish fit-period, historical extension, validation and previously inspected November.",
+  "forecast_accuracy": "Fit parameters only on the repository's training dates, compare at the same stock/date, and preserve point-in-time inputs. MAE is primary.",
+  "controls": "Portfolio comparisons hold cash and transaction-cost protocol fixed within a contrast. Oracle inputs are explicitly retrospective diagnostics.",
+  "priority": [
+    "E1",
+    "E2",
+    "E3",
+    "E5",
+    "E4",
+    "E6"
+  ],
+  "optional_extensions": "E7-E10 subject to data provenance, successful external connectivity, official provider limits, time and the combined cap.",
+  "transfers": [
+    {
+      "timestamp": "2026-12-11T08:46:51.871743+00:00",
+      "source": "E6_masking_probe",
+      "target": "E8_E9_architecture",
+      "amount": 0.45,
+      "held_including_pending": 1.54868332,
+      "pending": 0,
+      "enforcement": "stage_ceiling_1550000000"
+    },
+    {
+      "timestamp": "2026-12-11T08:56:12.103943+00:00",
+      "source": "E3_signal_controls",
+      "target": "E8_E9_architecture",
+      "amount": 0.9,
+      "held_including_pending": 10.72631081,
+      "pending": 28,
+      "enforcement": "stage_ceiling_12850000000"
+    },
+    {
+      "timestamp": "2026-12-11T08:58:47.933040+00:00",
+      "source": "E1_manager_panel",
+      "target": "E10_November_native",
+      "amount": 1.0,
+      "held_including_pending": 22.53853245,
+      "pending": 51,
+      "enforcement": "stage_ceiling_30000000000"
+    },
+    {
+      "timestamp": "2026-12-11T09:01:58.243752+00:00",
+      "source": "E3_signal_controls",
+      "target": "E10_November_native",
+      "amount": 1.14,
+      "held_including_pending": 11.70704256,
+      "pending": 0,
+      "enforcement": "stage_ceiling_11710000000"
+    },
+    {
+      "timestamp": "2026-12-11T09:08:10.981591+00:00",
+      "source": "E1_manager_panel",
+      "target": "E10_November_native",
+      "amount": 1.2,
+      "held_including_pending": 25.18147344,
+      "pending": 23,
+      "enforcement": "stage_ceiling_28800000000"
+    },
+    {
+      "timestamp": "2026-12-11T09:13:52.959543+00:00",
+      "source": "E7_researcher",
+      "target": "E8_E9_architecture",
+      "amount": 0.08,
+      "held_including_pending": 1.9192278,
+      "pending": 0,
+      "enforcement": "stage_ceiling_1920000000"
+    },
+    {
+      "timestamp": "2026-12-11T09:15:33.777230+00:00",
+      "source": "E1_manager_panel",
+      "target": "E8_E9_architecture",
+      "amount": 0.3,
+      "held_including_pending": 25.57741617,
+      "pending": 16,
+      "enforcement": "stage_ceiling_28500000000"
+    },
+    {
+      "timestamp": "2026-12-11T10:01:40.625352+00:00",
+      "source": "E1_manager_panel",
+      "target": "E8_E9_architecture",
+      "amount": 1.43,
+      "held_including_pending": 27.06917453,
+      "pending": 0,
+      "enforcement": "stage_ceiling_27070000000"
+    },
+    {
+      "timestamp": "2026-12-11T10:22:55.845321+00:00",
+      "source": "E10_November_native",
+      "target": "E8_E9_architecture",
+      "amount": 0.19,
+      "held_including_pending": 2.44222549,
+      "pending": 0,
+      "enforcement": "stage_ceiling_3150000000"
+    },
+    {
+      "timestamp": "2026-12-11T10:34:35.724873+00:00",
+      "source": "E10_November_native",
+      "target": "E8_E9_architecture",
+      "amount": 0.28,
+      "held_including_pending": 2.86759124,
+      "pending": 0,
+      "enforcement": "stage_ceiling_2870000000"
+    }
+  ]
+}

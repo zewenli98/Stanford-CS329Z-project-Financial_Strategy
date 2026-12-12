@@ -1,0 +1,424 @@
+{
+  "month": "2026-11",
+  "sessions": [
+    "2026-11-02",
+    "2026-11-03",
+    "2026-11-04",
+    "2026-11-05",
+    "2026-11-06",
+    "2026-11-09",
+    "2026-11-10",
+    "2026-11-11",
+    "2026-11-12",
+    "2026-11-13",
+    "2026-11-16",
+    "2026-11-17",
+    "2026-11-18",
+    "2026-11-19",
+    "2026-11-20",
+    "2026-11-23",
+    "2026-11-24",
+    "2026-11-25",
+    "2026-11-27",
+    "2026-11-30"
+  ],
+  "arm": "llm_history_only",
+  "comparison": "llm_with_range",
+  "model": "openai/gpt-5.6-luna",
+  "official_route": "OpenAI only through OpenRouter",
+  "seed": 329,
+  "protocol": "native_free_cash_0bp",
+  "number_of_profiles": 50,
+  "profiles": [
+    {
+      "user": 1,
+      "group": "cautious",
+      "benchmark": "spx",
+      "excess_return": -0.004,
+      "extra_volatility": -0.004
+    },
+    {
+      "user": 2,
+      "group": "cautious",
+      "benchmark": "spx",
+      "excess_return": -0.004,
+      "extra_volatility": -0.002
+    },
+    {
+      "user": 3,
+      "group": "cautious",
+      "benchmark": "spx",
+      "excess_return": -0.002,
+      "extra_volatility": -0.004
+    },
+    {
+      "user": 4,
+      "group": "cautious",
+      "benchmark": "spx",
+      "excess_return": -0.002,
+      "extra_volatility": -0.002
+    },
+    {
+      "user": 5,
+      "group": "cautious",
+      "benchmark": "spx",
+      "excess_return": -0.001,
+      "extra_volatility": -0.004
+    },
+    {
+      "user": 6,
+      "group": "cautious",
+      "benchmark": "spx",
+      "excess_return": -0.001,
+      "extra_volatility": -0.002
+    },
+    {
+      "user": 7,
+      "group": "cautious",
+      "benchmark": "spx",
+      "excess_return": -0.0005,
+      "extra_volatility": -0.004
+    },
+    {
+      "user": 8,
+      "group": "cautious",
+      "benchmark": "spx",
+      "excess_return": -0.0005,
+      "extra_volatility": -0.002
+    },
+    {
+      "user": 9,
+      "group": "cautious",
+      "benchmark": "spx",
+      "excess_return": -0.0002,
+      "extra_volatility": -0.004
+    },
+    {
+      "user": 10,
+      "group": "cautious",
+      "benchmark": "spx",
+      "excess_return": -0.0002,
+      "extra_volatility": -0.002
+    },
+    {
+      "user": 11,
+      "group": "aggressive",
+      "benchmark": "spx",
+      "excess_return": 0.0005,
+      "extra_volatility": 0.005
+    },
+    {
+      "user": 12,
+      "group": "aggressive",
+      "benchmark": "spx",
+      "excess_return": 0.0005,
+      "extra_volatility": 0.009
+    },
+    {
+      "user": 13,
+      "group": "aggressive",
+      "benchmark": "spx",
+      "excess_return": 0.0005,
+      "extra_volatility": 0.013
+    },
+    {
+      "user": 14,
+      "group": "aggressive",
+      "benchmark": "spx",
+      "excess_return": 0.0005,
+      "extra_volatility": 0.018
+    },
+    {
+      "user": 15,
+      "group": "aggressive",
+      "benchmark": "spx",
+      "excess_return": 0.0005,
+      "extra_volatility": 0.025
+    },
+    {
+      "user": 16,
+      "group": "aggressive",
+      "benchmark": "spx",
+      "excess_return": 0.001,
+      "extra_volatility": 0.005
+    },
+    {
+      "user": 17,
+      "group": "aggressive",
+      "benchmark": "spx",
+      "excess_return": 0.001,
+      "extra_volatility": 0.009
+    },
+    {
+      "user": 18,
+      "group": "aggressive",
+      "benchmark": "spx",
+      "excess_return": 0.001,
+      "extra_volatility": 0.013
+    },
+    {
+      "user": 19,
+      "group": "aggressive",
+      "benchmark": "spx",
+      "excess_return": 0.001,
+      "extra_volatility": 0.018
+    },
+    {
+      "user": 20,
+      "group": "aggressive",
+      "benchmark": "spx",
+      "excess_return": 0.001,
+      "extra_volatility": 0.025
+    },
+    {
+      "user": 21,
+      "group": "aggressive",
+      "benchmark": "spx",
+      "excess_return": 0.002,
+      "extra_volatility": 0.005
+    },
+    {
+      "user": 22,
+      "group": "aggressive",
+      "benchmark": "spx",
+      "excess_return": 0.002,
+      "extra_volatility": 0.009
+    },
+    {
+      "user": 23,
+      "group": "aggressive",
+      "benchmark": "spx",
+      "excess_return": 0.002,
+      "extra_volatility": 0.013
+    },
+    {
+      "user": 24,
+      "group": "aggressive",
+      "benchmark": "spx",
+      "excess_return": 0.002,
+      "extra_volatility": 0.018
+    },
+    {
+      "user": 25,
+      "group": "aggressive",
+      "benchmark": "spx",
+      "excess_return": 0.002,
+      "extra_volatility": 0.025
+    },
+    {
+      "user": 26,
+      "group": "aggressive",
+      "benchmark": "spx",
+      "excess_return": 0.003,
+      "extra_volatility": 0.005
+    },
+    {
+      "user": 27,
+      "group": "aggressive",
+      "benchmark": "spx",
+      "excess_return": 0.003,
+      "extra_volatility": 0.009
+    },
+    {
+      "user": 28,
+      "group": "aggressive",
+      "benchmark": "spx",
+      "excess_return": 0.003,
+      "extra_volatility": 0.013
+    },
+    {
+      "user": 29,
+      "group": "aggressive",
+      "benchmark": "spx",
+      "excess_return": 0.003,
+      "extra_volatility": 0.018
+    },
+    {
+      "user": 30,
+      "group": "aggressive",
+      "benchmark": "spx",
+      "excess_return": 0.003,
+      "extra_volatility": 0.025
+    },
+    {
+      "user": 31,
+      "group": "aggressive",
+      "benchmark": "spx",
+      "excess_return": 0.004,
+      "extra_volatility": 0.005
+    },
+    {
+      "user": 32,
+      "group": "aggressive",
+      "benchmark": "spx",
+      "excess_return": 0.004,
+      "extra_volatility": 0.009
+    },
+    {
+      "user": 33,
+      "group": "aggressive",
+      "benchmark": "spx",
+      "excess_return": 0.004,
+      "extra_volatility": 0.013
+    },
+    {
+      "user": 34,
+      "group": "aggressive",
+      "benchmark": "spx",
+      "excess_return": 0.004,
+      "extra_volatility": 0.018
+    },
+    {
+      "user": 35,
+      "group": "aggressive",
+      "benchmark": "spx",
+      "excess_return": 0.004,
+      "extra_volatility": 0.025
+    },
+    {
+      "user": 36,
+      "group": "aggressive",
+      "benchmark": "spx",
+      "excess_return": 0.005,
+      "extra_volatility": 0.005
+    },
+    {
+      "user": 37,
+      "group": "aggressive",
+      "benchmark": "spx",
+      "excess_return": 0.005,
+      "extra_volatility": 0.009
+    },
+    {
+      "user": 38,
+      "group": "aggressive",
+      "benchmark": "spx",
+      "excess_return": 0.005,
+      "extra_volatility": 0.013
+    },
+    {
+      "user": 39,
+      "group": "aggressive",
+      "benchmark": "spx",
+      "excess_return": 0.005,
+      "extra_volatility": 0.018
+    },
+    {
+      "user": 40,
+      "group": "aggressive",
+      "benchmark": "spx",
+      "excess_return": 0.005,
+      "extra_volatility": 0.025
+    },
+    {
+      "user": 41,
+      "group": "aggressive",
+      "benchmark": "spx",
+      "excess_return": 0.0065,
+      "extra_volatility": 0.005
+    },
+    {
+      "user": 42,
+      "group": "aggressive",
+      "benchmark": "spx",
+      "excess_return": 0.0065,
+      "extra_volatility": 0.009
+    },
+    {
+      "user": 43,
+      "group": "aggressive",
+      "benchmark": "spx",
+      "excess_return": 0.0065,
+      "extra_volatility": 0.013
+    },
+    {
+      "user": 44,
+      "group": "aggressive",
+      "benchmark": "spx",
+      "excess_return": 0.0065,
+      "extra_volatility": 0.018
+    },
+    {
+      "user": 45,
+      "group": "aggressive",
+      "benchmark": "spx",
+      "excess_return": 0.0065,
+      "extra_volatility": 0.025
+    },
+    {
+      "user": 46,
+      "group": "aggressive",
+      "benchmark": "spx",
+      "excess_return": 0.008,
+      "extra_volatility": 0.005
+    },
+    {
+      "user": 47,
+      "group": "aggressive",
+      "benchmark": "spx",
+      "excess_return": 0.008,
+      "extra_volatility": 0.009
+    },
+    {
+      "user": 48,
+      "group": "aggressive",
+      "benchmark": "spx",
+      "excess_return": 0.008,
+      "extra_volatility": 0.013
+    },
+    {
+      "user": 49,
+      "group": "aggressive",
+      "benchmark": "spx",
+      "excess_return": 0.008,
+      "extra_volatility": 0.018
+    },
+    {
+      "user": 50,
+      "group": "aggressive",
+      "benchmark": "spx",
+      "excess_return": 0.008,
+      "extra_volatility": 0.025
+    }
+  ],
+  "starting_basket": [
+    {
+      "starting_portfolio_id": 1,
+      "symbols": [
+        "company_0013",
+        "company_0083",
+        "company_0028",
+        "company_0088",
+        "company_0080"
+      ],
+      "initial_dollars_per_name": 20000.0
+    }
+  ],
+  "initial_capital": 100000,
+  "positions": "Original position caps and all native tools, same 100 candidates and index targets.",
+  "cash": "Same free-cash protocol. The manager chooses its own portfolio on each arm.",
+  "execution": "Continuous separate shares and cash from the same seed, OHLC4, zero fees, monthly reset.",
+  "treatment": "History-only A gets the native trailing market and synthetic account contexts; its signal panel is empty. B gets those contexts and the archived research forecasts. Later holdings and memories evolve within each arm.",
+  "primary": "Mean B minus A joint goal hit per matched account-day. Full 20-date, 50-account pairing. Also report risk hit, return hit, cash, turnover, width, average account-month compound return and unadjusted date sign tests.",
+  "uncertainty": "Paired trading-date bootstrap, 20,000 draws, seed 329 and a circular block-of-5-date sensitivity; paired two-sided exact date sign test omits ties.",
+  "market_files": {
+    "daily_bars.parquet": "4a6f160b87d2cc16c7644f185e22729a34061b76b703f6e1b75c3c46230efa20",
+    "adjusted_portfolio.parquet": "e20c315daf3ea30ade11e23d973e19244a18273d6544f14cd23becc12e4ba095"
+  },
+  "b_signal_sha256": "a6bf14a0cf4f5f68f4f3b90a1a5b0c7c69a6adcced332852840e4c5e8a053190",
+  "b_design_sha256": "e1a8e0b29726edef4d35b1781d36c1eedab788b386862e92a0332042bff89f5e",
+  "original_engine_sha256": "90c93708611a480f16e5af6ecd33797691dc1918e36bc172249ffa75e7c7a5b7",
+  "prior_month_cost_reference": {
+    "A": {
+      "october_reported_cost_usd": 0.48471979000000015,
+      "sha256": "7f23005e7145974801515f7c15355a3719daf8bf3a6a874ab2c0f07675cb6221"
+    },
+    "B": {
+      "october_reported_cost_usd": 0.5674887499999999,
+      "sha256": "da67e8b40b8264c0def9263942ef3f99a8c3a1119e00eb1a7fb50e5cd6c6dc81"
+    }
+  },
+  "same_combined_cap_usd": 3.34,
+  "start_condition": "B fully scored and cost reconciled; conditional activation requires confirmation. No separate funding allocation.",
+  "initial_b_13_session_report_sha256": "9b45f58399127b9065935719655decf212a926245411ef5382a31d1b4b3f244f"
+}

@@ -1,0 +1,187 @@
+{
+  "baseline_commit": "68868a0162d1232eb308f88293703710d97059a7",
+  "source_sha256": "5dbe40c74801e6eb1275a602c08de5a4fba7967fb61bd401b33e4872af7799bd",
+  "catalog_sha256": "845b7674b3a18c24814c3fffacc48b86f0c6b551b9fd523fa169be4ca3db71bc",
+  "watchlist_sha256": "d73357479bc6d813f1371b5085f6cfdf22ee060e9806fd579c279ff59be082a5",
+  "dates": [
+    "2026-10-01",
+    "2026-10-02",
+    "2026-10-05",
+    "2026-10-06",
+    "2026-10-07",
+    "2026-10-08",
+    "2026-10-09",
+    "2026-10-12",
+    "2026-10-13",
+    "2026-10-14",
+    "2026-10-15",
+    "2026-10-16",
+    "2026-10-19",
+    "2026-10-20",
+    "2026-10-21",
+    "2026-10-22",
+    "2026-10-23",
+    "2026-10-26",
+    "2026-10-27",
+    "2026-10-28",
+    "2026-10-29",
+    "2026-10-30"
+  ],
+  "models": {
+    "luna": {
+      "slug": "openai/gpt-5.6-luna",
+      "provider_tag": "openai",
+      "provider_name": "OpenAI",
+      "catalog_date": "2026-07-09",
+      "canonical_slug": "openai/gpt-5.6-luna-20260709",
+      "rates_usd_per_million": [
+        0.19999999999999998,
+        1.2,
+        0.25
+      ],
+      "metadata_url": "https://openrouter.ai/api/v1/models/openai/gpt-5.6-luna/endpoints"
+    },
+    "4o-mini": {
+      "slug": "openai/gpt-4o-mini",
+      "provider_tag": "openai",
+      "provider_name": "OpenAI",
+      "catalog_date": "2024-07-18",
+      "canonical_slug": "openai/gpt-4o-mini",
+      "rates_usd_per_million": [
+        0.15,
+        0.6,
+        0.15
+      ],
+      "metadata_url": "https://openrouter.ai/api/v1/models/openai/gpt-4o-mini/endpoints"
+    },
+    "4.1-mini": {
+      "slug": "openai/gpt-4.1-mini",
+      "provider_tag": "openai",
+      "provider_name": "OpenAI",
+      "catalog_date": "2025-04-14",
+      "canonical_slug": "openai/gpt-4.1-mini-2025-04-14",
+      "rates_usd_per_million": [
+        0.39999999999999997,
+        1.5999999999999999,
+        0.39999999999999997
+      ],
+      "metadata_url": "https://openrouter.ai/api/v1/models/openai/gpt-4.1-mini/endpoints"
+    },
+    "5-mini": {
+      "slug": "openai/gpt-5-mini",
+      "provider_tag": "openai",
+      "provider_name": "OpenAI",
+      "catalog_date": "2025-08-07",
+      "canonical_slug": "openai/gpt-5-mini-2025-08-07",
+      "rates_usd_per_million": [
+        0.25,
+        2.0,
+        0.25
+      ],
+      "metadata_url": "https://openrouter.ai/api/v1/models/openai/gpt-5-mini/endpoints"
+    },
+    "qwen32": {
+      "slug": "qwen/qwen3-32b",
+      "provider_tag": "deepinfra/fp8",
+      "provider_name": "DeepInfra",
+      "catalog_date": "2025-04-28",
+      "canonical_slug": "qwen/qwen3-32b-04-28",
+      "rates_usd_per_million": [
+        0.08,
+        0.28,
+        0.08
+      ],
+      "metadata_url": "https://openrouter.ai/api/v1/models/qwen/qwen3-32b/endpoints"
+    },
+    "gemini-lite": {
+      "slug": "google/gemini-2.5-flash-lite",
+      "provider_tag": "google-ai-studio",
+      "provider_name": "Google AI Studio",
+      "catalog_date": "2025-07-22",
+      "canonical_slug": "google/gemini-2.5-flash-lite",
+      "rates_usd_per_million": [
+        0.09999999999999999,
+        0.39999999999999997,
+        0.0833333333333333
+      ],
+      "metadata_url": "https://openrouter.ai/api/v1/models/google/gemini-2.5-flash-lite/endpoints"
+    },
+    "qwen235": {
+      "slug": "qwen/qwen3-235b-a22b-2507",
+      "provider_tag": "deepinfra/fp8",
+      "provider_name": "DeepInfra",
+      "catalog_date": "2025-07-21",
+      "canonical_slug": "qwen/qwen3-235b-a22b-07-25",
+      "rates_usd_per_million": [
+        0.09,
+        0.55,
+        0.09
+      ],
+      "metadata_url": "https://openrouter.ai/api/v1/models/qwen/qwen3-235b-a22b-2507/endpoints"
+    },
+    "oss20": {
+      "slug": "openai/gpt-oss-20b",
+      "provider_tag": "deepinfra/bf16",
+      "provider_name": "DeepInfra",
+      "catalog_date": "2025-08-05",
+      "canonical_slug": "openai/gpt-oss-20b",
+      "rates_usd_per_million": [
+        0.03,
+        0.14,
+        0.03
+      ],
+      "metadata_url": "https://openrouter.ai/api/v1/models/openai/gpt-oss-20b/endpoints"
+    }
+  },
+  "core": [
+    "luna",
+    "4o-mini",
+    "4.1-mini",
+    "5-mini",
+    "qwen32",
+    "gemini-lite"
+  ],
+  "reserve": [
+    "qwen235",
+    "oss20"
+  ],
+  "reserve_rule": "Replace an unavailable open-weight endpoint with qwen235 then oss20. Add only if all admitted core fits with 20% forecast slack, before evaluating hit rates.",
+  "admission": "2-date, 10-profile, A+B real smoke per model. Choose complete triples by cost and route operation without consulting hits. If expensive prefer complete low-cost family coverage; log exclusions.",
+  "arms": [
+    "A",
+    "B"
+  ],
+  "replicate_ids": [
+    329,
+    330,
+    331
+  ],
+  "smoke_users": [
+    1,
+    6,
+    11,
+    16,
+    21,
+    26,
+    31,
+    36,
+    41,
+    46
+  ],
+  "initial_basket_seed": 329,
+  "capital_usd": 100000,
+  "profiles": 50,
+  "manager_seed": "best effort, separate wire cache per model/replicate/arm/phase",
+  "fee_bp": 0,
+  "fill": "ohlc4",
+  "cash": "free",
+  "position_cap": 0.4,
+  "max_tokens": 8000,
+  "tool_choice": "auto",
+  "reasoning": "provider default for every arm and replicate; collect reported reasoning tokens",
+  "hard_budget_including_pending_usd": 31,
+  "prior_reference": "Published and archived unseeded runs reported separately, excluded from replicated panel",
+  "inference": "Average over users and three replicates within date; B-A; whole-day pairs, 10000 iid resamples seed 329; centered bootstrap two-sided p and Holm across complete models. Association uses Spearman with A-joint and receipt cost. No causal capability inference.",
+  "common_equity": "Within model/seed/date/account scale A and B positions to the smaller invested fraction; compare realized weighted range to cap, without changing the stock mix.",
+  "forecast_over_cap": "Accepted B submissions whose forecast-weighted executed stock range exceeds max(0,trailing 20-day index range+user allowance). Exclude fallback holds and show denominator."
+}

@@ -1,0 +1,12 @@
+{
+  "model": "luna",
+  "route": "Only official OpenRouter /api/v1/chat/completions, pinned OpenAI, openai/gpt-5.6-luna. Synthetic account histories, anonymous issuer data, market features available at the open, stock forecasts only in B, and the response format.",
+  "calendar": "All 22 October 2026 sessions, same 50 users, initial five-stock basket seed 329, original continuous fill, free cash, zero fees, frozen E1 forecast.",
+  "replicates": [329,330],
+  "order": ["single", "critic", "shuffled"],
+  "single": "Each batch of ten portfolios receives the full 100-row table and benchmark in one prompt; same underlying fields as native tools. One JSON response, no tools, up to 8000 output tokens. Native execution, memory and hold-on-invalid remain in force.",
+  "critic": "Use the same one-call draft. A second review sees the complete original information, draft and each user's pre-open computed range and estimated cap. Historical stock range in A, predicted range in B. It may retain or revise the targets once. Native execution never observes a target-day outcome before a decision.",
+  "shuffled": "Like single with a deterministic permutation of the 100 rows keyed by date, identical in A and B and both replicates. This E8 presentation test compares rows sorted by native historical return to shuffled rows. No changes to instructions, contents or account ordering.",
+  "analysis": "Compare within-architecture B minus A and the paired change in that difference between architectures. Average across common replicate IDs and users within a trading date, then resample all 22 dates in 10000 draws with seed 329. Treat exploratory secondary comparisons accordingly.",
+  "incomplete_policy": "Report only complete native A and B paths as a month. Each configuration has its own book. Reuse a priced draft only when prompt and replicate are byte-identical, including the first day shared by single and critic."
+}

@@ -1,0 +1,144 @@
+{
+  "protocol": "31 native earnings-trigger sessions, one-session daily reset, zero fees, OHLC4, exactly 20% cash, 50 matched profiles",
+  "sessions": [
+    "2026-08-04",
+    "2026-08-05",
+    "2026-08-06",
+    "2026-08-13",
+    "2026-08-14",
+    "2026-08-18",
+    "2026-08-19",
+    "2026-08-20",
+    "2026-08-26",
+    "2026-08-27",
+    "2026-09-01",
+    "2026-09-02",
+    "2026-09-03",
+    "2026-09-11",
+    "2026-09-25",
+    "2026-10-01",
+    "2026-10-06",
+    "2026-10-08",
+    "2026-10-13",
+    "2026-10-14",
+    "2026-10-15",
+    "2026-10-16",
+    "2026-10-20",
+    "2026-10-21",
+    "2026-10-22",
+    "2026-10-23",
+    "2026-10-26",
+    "2026-10-27",
+    "2026-10-28",
+    "2026-10-29",
+    "2026-10-30"
+  ],
+  "batches": [
+    [
+      5,
+      8,
+      15,
+      24,
+      25,
+      28,
+      32,
+      36,
+      41,
+      43
+    ],
+    [
+      1,
+      7,
+      17,
+      20,
+      22,
+      23,
+      33,
+      40,
+      45,
+      49
+    ],
+    [
+      2,
+      4,
+      16,
+      19,
+      21,
+      34,
+      37,
+      38,
+      39,
+      50
+    ],
+    [
+      6,
+      9,
+      12,
+      14,
+      18,
+      26,
+      29,
+      35,
+      42,
+      46
+    ],
+    [
+      3,
+      10,
+      11,
+      13,
+      27,
+      30,
+      31,
+      44,
+      47,
+      48
+    ]
+  ],
+  "sampling_seeds": [
+    329,
+    330
+  ],
+  "new_arms": [
+    "shuffled",
+    "oracle",
+    "values_only",
+    "rank_no_hint",
+    "noisy25",
+    "noisy50",
+    "noisy75"
+  ],
+  "historical_controls": [
+    "A",
+    "H20",
+    "B0",
+    "B"
+  ],
+  "control_reuse": "All seed-329 controls and seed-330 B0 from verified same-state native study; run missing controls if funded.",
+  "models": [
+    "openai/gpt-5.6-luna"
+  ],
+  "provider": "OpenAI via OpenRouter",
+  "budget_usd": 15.0,
+  "ledger": "local/meter.sqlite3",
+  "legacy_design_sha256": "6ef5ca734309c9ccda06a0a876c91389c16edd8844bc4e79a08d1a7ad4664996",
+  "frozen_signal_sha256": {
+    "2026-08": "e635550777900bde86eb9c630cd7bdc70f7c8ad6f69556be204bf28546d111b4",
+    "2026-09": "626c29f7a77aae7610f73a0f0adc538e56644a9096473eb0dc56908fc3439446",
+    "2026-10": "5dbe40c74801e6eb1275a602c08de5a4fba7967fb61bd401b33e4872af7799bd"
+  },
+  "stock_days_source_sha256": "fc9bdf9100e88c7642d66896a0e827effb940d32552f86e54bb1195af42e873e",
+  "panel_sha256": "665b0df97165d92e4eb7239304bfca11d062ce2995be4e3f67c394e139c46280",
+  "placebo": "Single daily permuted (H20 value, native rank) pair across sorted tickers; identical in both replicates and E2. History is unchanged.",
+  "placebo_fixed_stock_days": 41,
+  "decomposition": "values_only removes native usage hint from prompt and screen metadata and removes rank from rows and screen sort enum. rank_no_hint retains numerical ranks and sort enum and removes both prompt and schema usage directions. Full H20 has both hints.",
+  "oracle": "Ex-post diagnostics only. The oracle takes the realized individual-stock range graded by the account scorer. Shared per-ticker-date standard normal draw across the three noisy oracles and both seed replicates. On these retrospective evaluation labels, choose positive sigma by bisection for 25%, 50%, 75% of B's all-stock-day MAE. Labels do not enter deployable arms.",
+  "noise_scale_sigma": {
+    "0.25": 0.09380521657791333,
+    "0.5": 0.18611191348054623,
+    "0.75": 0.27553492674759583
+  },
+  "B_all_mae_target_units": 0.008460969592531564,
+  "bootstrap": "10,000 paired days sampled with replacement; each date carries all accounts and both seed IDs together, matching the predecessor crossover. Seed differences descriptive.",
+  "priority": "Placebo, H20 replicates, oracle, values_only, rank_no_hint, calibrated noisy oracles, extra controls. No outcome-driven selection."
+}
