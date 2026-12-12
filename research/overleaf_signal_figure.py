@@ -15,11 +15,11 @@ FIGURE = HERE / "overleaf_update" / "figures" / "signal_ablation.pdf"
 ROWS = [
     ("H20", "shuffled", "Correct vs. shuffled H20"),
     ("values_only", "A", "20-day values vs. history"),
-    ("H20", "rank_no_hint", "Add usage guidance"),
-    ("B", "B0", "Filing revisions vs. B0"),
+    ("H20", "rank_no_hint", "Add usage instructions"),
+    ("B", "B0", "Research revisions vs. B0"),
     ("oracle", "B", "Oracle vs. B (ex post)"),
 ]
-PANELS = [("risk", "Risk hit"), ("joint", "Joint hit"), ("return_hit", "Return hit")]
+PANELS = [("risk", "Risk range limit"), ("joint", "Both goals"), ("return_hit", "Return target")]
 
 
 def read_table(filename):

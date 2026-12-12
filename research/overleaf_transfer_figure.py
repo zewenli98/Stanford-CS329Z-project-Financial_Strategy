@@ -13,7 +13,11 @@ from matplotlib.ticker import FuncFormatter
 HERE = Path(__file__).resolve().parent
 PANEL = HERE / "model_panel_october"
 OUTPUT = HERE / "overleaf_update/figures/luna_transfer.pdf"
-OUTCOMES = {"risk": "Risk cap met", "return": "Return target met", "joint": "Both targets met"}
+OUTCOMES = {
+    "risk": "Risk range limit met",
+    "return": "Return target met",
+    "joint": "Both goals met",
+}
 
 
 def records(path):
@@ -51,10 +55,10 @@ def main():
     october, november = intervals()
     plt.rcParams.update({"font.family": "DejaVu Sans", "font.size": 8, "pdf.fonttype": 42})
     fig, ax = plt.subplots(figsize=(5.5, 2.1))
-    fig.subplots_adjust(left=0.216, right=0.894, top=0.80, bottom=0.235)
+    fig.subplots_adjust(left=0.25, right=0.894, top=0.80, bottom=0.235)
     months = [
-        ("October (3 replicates)", october, 0.165, "#254e67", "o", "#254e67"),
-        ("November (1 replicate)", november, -0.165, "#864821", "D", "white"),
+        ("October (3 runs)", october, 0.165, "#254e67", "o", "#254e67"),
+        ("November (1 run)", november, -0.165, "#864821", "D", "white"),
     ]
     handles = []
     for label, month, offset, edge, marker, face in months:
