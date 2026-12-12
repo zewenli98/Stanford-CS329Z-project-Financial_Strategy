@@ -1,7 +1,5 @@
 # Financial Strategy · Rebalancing S&P 100 portfolios for individual investors
 
-[中文版](readme.zhongwen.md)
-
 **Does giving the same portfolio model a premarket forecast of each stock’s intraday range help more users meet both their return target and their risk limit?** The experiment gives each user two copies of the same starting account and runs them over the same historical trading days. Arm A rebalances using the user’s goals, holdings, cash, account history, and historical market data. Arm B also sees the forecast range and rank for each S&P 100 stock. Each account carries its own positions forward. The primary result is the difference between B and A in the percentage of account-days that meet both goals.
 
 ## The workflow from one user’s account
