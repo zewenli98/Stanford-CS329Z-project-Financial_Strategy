@@ -1,0 +1,130 @@
+{
+  "frozen_trigger_dates": {
+    "2026-11-03": 3,
+    "2026-11-04": 8,
+    "2026-11-05": 4,
+    "2026-11-09": 1,
+    "2026-11-13": 2,
+    "2026-11-17": 2,
+    "2026-11-18": 2,
+    "2026-11-19": 2,
+    "2026-11-20": 1,
+    "2026-11-24": 1,
+    "2026-11-25": 2
+  },
+  "smoke_day": "2026-11-03",
+  "hard_cap_usd": 3.34,
+  "model": "openai/gpt-5.6-luna",
+  "route": "OpenAI only through OpenRouter with no provider fallback",
+  "replicate_id": "research100_v1",
+  "seed": 329,
+  "native_research": "Eleven full 100-name research runs. Nine nontrigger days retain their native unchanged baseline. Each complete research date must have only confirmed official-route receipts and a unique assignment for every stock.",
+  "portfolio": "November 20 sequential sessions, 50 profiles, B only with unbounded cash inside the native other position limits, OHLC4 and zero fees. Pair against 120 prior sessions' two lowest average ranges. Single shared physical-request ledger including unknowns.",
+  "input_sha256": "15424f7562acbdf0b0f54622ecd534264ec0ed883b0e5bf62c349f830f92c036",
+  "macro_sha256": "95e034056768b469656742c7bb5778401f81c2384ad579721702e7220289637b",
+  "transport_sha256": "2de9cb1ba0daec90e0a1dc7871d52717d85cb2a3db33c180d3a314d2e511a161",
+  "raw_rule": {
+    "daily_records": "observation close, credible public availability and request cutoff must all be ordered"
+  },
+  "window_counts": {
+    "2026-11-03": {
+      "company": 102,
+      "macro": 2658,
+      "latest_daily_availability": {
+        "dgs2": "2026-11-03 01:47:23+00:00",
+        "dgs10": "2026-11-03 01:47:23+00:00",
+        "vixcls": "2026-11-03 03:59:23+00:00"
+      }
+    },
+    "2026-11-04": {
+      "company": 120,
+      "macro": 2661,
+      "latest_daily_availability": {
+        "dgs2": "2026-11-04 00:12:45+00:00",
+        "dgs10": "2026-11-04 00:12:45+00:00",
+        "vixcls": "2026-11-04 03:05:22+00:00"
+      }
+    },
+    "2026-11-05": {
+      "company": 91,
+      "macro": 2664,
+      "latest_daily_availability": {
+        "dgs2": "2026-11-05 00:32:21+00:00",
+        "dgs10": "2026-11-05 00:32:21+00:00",
+        "vixcls": "2026-11-05 03:36:10+00:00"
+      }
+    },
+    "2026-11-09": {
+      "company": 78,
+      "macro": 2672,
+      "latest_daily_availability": {
+        "dgs2": "2026-11-06 21:00:00+00:00",
+        "dgs10": "2026-11-06 21:00:00+00:00",
+        "vixcls": "2026-11-07 02:59:02+00:00"
+      }
+    },
+    "2026-11-13": {
+      "company": 27,
+      "macro": 2682,
+      "latest_daily_availability": {
+        "dgs2": "2026-11-13 00:41:39+00:00",
+        "dgs10": "2026-11-13 00:41:39+00:00",
+        "vixcls": "2026-11-13 03:29:56+00:00"
+      }
+    },
+    "2026-11-17": {
+      "company": 35,
+      "macro": 2688,
+      "latest_daily_availability": {
+        "dgs2": "2026-11-17 02:38:03+00:00",
+        "dgs10": "2026-11-17 02:38:03+00:00",
+        "vixcls": "2026-11-17 05:09:44+00:00"
+      }
+    },
+    "2026-11-18": {
+      "company": 46,
+      "macro": 2691,
+      "latest_daily_availability": {
+        "dgs2": "2026-11-18 01:52:28+00:00",
+        "dgs10": "2026-11-18 01:52:28+00:00",
+        "vixcls": "2026-11-18 04:38:22+00:00"
+      }
+    },
+    "2026-11-19": {
+      "company": 53,
+      "macro": 2694,
+      "latest_daily_availability": {
+        "dgs2": "2026-11-19 01:29:12+00:00",
+        "dgs10": "2026-11-19 01:29:12+00:00",
+        "vixcls": "2026-11-19 04:18:04+00:00"
+      }
+    },
+    "2026-11-20": {
+      "company": 53,
+      "macro": 2697,
+      "latest_daily_availability": {
+        "dgs2": "2026-11-20 01:27:00+00:00",
+        "dgs10": "2026-11-20 01:27:00+00:00",
+        "vixcls": "2026-11-20 04:06:05+00:00"
+      }
+    },
+    "2026-11-24": {
+      "company": 47,
+      "macro": 2703,
+      "latest_daily_availability": {
+        "dgs2": "2026-11-24 04:27:07+00:00",
+        "dgs10": "2026-11-24 04:27:07+00:00",
+        "vixcls": "2026-11-24 08:00:00+00:00"
+      }
+    },
+    "2026-11-25": {
+      "company": 67,
+      "macro": 2706,
+      "latest_daily_availability": {
+        "dgs2": "2026-11-25 03:10:38+00:00",
+        "dgs10": "2026-11-25 03:10:38+00:00",
+        "vixcls": "2026-11-25 08:00:00+00:00"
+      }
+    }
+  }
+}

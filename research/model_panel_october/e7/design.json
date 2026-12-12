@@ -1,0 +1,56 @@
+{
+  "model": "openai/gpt-4o-mini",
+  "reference_model": "openai/gpt-5.6-luna",
+  "routing": "only openai; parameter support required; no fallbacks",
+  "rates_per_million": [
+    0.15,
+    0.6,
+    0.15
+  ],
+  "provider_catalog": {
+    "slug": "openai/gpt-4o-mini",
+    "provider_tag": "openai",
+    "provider_name": "OpenAI",
+    "catalog_date": "2024-07-18",
+    "canonical_slug": "openai/gpt-4o-mini",
+    "rates_usd_per_million": [
+      0.15,
+      0.6,
+      0.15
+    ],
+    "metadata_url": "https://openrouter.ai/api/v1/models/openai/gpt-4o-mini/endpoints"
+  },
+  "scope": "All upstream LLM roles use the alternate default model; no new portfolio inference.",
+  "reference_commit": "68868a0162d1232eb308f88293703710d97059a7",
+  "identical_graph_commit": "1efcd2f8ae29db8de0c0e341736fd3be6b3dff8d",
+  "original_config_sha256": "67abb6af784aeeec1ec4fb4000c86531bfc191f8be9c546b7e707db0bf620e01",
+  "reference_signal_sha256": "5dbe40c74801e6eb1275a602c08de5a4fba7967fb61bd401b33e4872af7799bd",
+  "macro_index_sha256": "aff8bd24669f284335c29144bbced87e08d3935e10478b3b13371ffc8d02ac81",
+  "frozen_trigger_dates": {
+    "2026-10-01": 2,
+    "2026-10-06": 1,
+    "2026-10-08": 1,
+    "2026-10-13": 6,
+    "2026-10-14": 3,
+    "2026-10-15": 2,
+    "2026-10-16": 1,
+    "2026-10-20": 4,
+    "2026-10-21": 9,
+    "2026-10-22": 9,
+    "2026-10-23": 1,
+    "2026-10-26": 1,
+    "2026-10-27": 4,
+    "2026-10-28": 2,
+    "2026-10-29": 12,
+    "2026-10-30": 10
+  },
+  "smoke_day": "2026-10-01",
+  "hard_cap_usd": 2.0,
+  "day_cap_usd": 0.36,
+  "preflight": "Earliest qualifying session; admit the remaining dates only after a clean completed 100-stock smoke with priced official-route receipts.",
+  "execution": "Exact same dynamic worker prompt and bounded quote spans; same short-quote-ID encoding/decoding as reference. Actual model and rates recorded in config. Original $80 algorithm ceiling kept; per-request absolute transport caps are separate.",
+  "legitimate_outcomes": "Native evidence unavailable, worker/payload limits, verifier rejection and forecast fallback are logged. Provider/transport/receipt/quote decoding failures exclude the day from clean comparisons and may be replayed from confirmed cached outputs with retained uncertain charges.",
+  "metrics": "Paired earnings/non-earnings/all-stock MAE; distinct revisions and improved/worsened vs B0, two-sided sign test; day-clustered MAE delta vs B0 and Luna, 10,000 bootstrap draws, seed 329. Accepted/rejected cards, support, stops and cost. Never impute missing research days.",
+  "schedule": "Chronological dates from the reference. Full 100 assigned on every admitted date. Sequential first receipt checks; concurrent date processes only after smoke.",
+  "notes": "Historical data and simulated dates were previously examined. One alternate upstream sample; no separate worker-vs-verifier causal attribution."
+}

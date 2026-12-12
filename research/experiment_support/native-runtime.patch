@@ -1,0 +1,690 @@
+diff --git a/scripts/run_llm_portfolio_days.py b/scripts/run_llm_portfolio_days.py
+index 0b90a8535835d60b63a7d6f1b5f7ff734747bdbb..07bf73a2a2f7ed009ba6b429f7e58142491c6015 100644
+--- a/scripts/run_llm_portfolio_days.py
++++ b/scripts/run_llm_portfolio_days.py
+@@ -99,9 +99,11 @@ def main() -> None:
+     rebalance_main()
+
+
+-def _load_bars(allowed: set[str]) -> dict[str, pl.DataFrame]:
++def _load_bars(allowed: set[str], *, path: Path | None = None) -> dict[str, pl.DataFrame]:
+     names = sorted(allowed | set(INDEX_SYMBOLS.values()))
+-    if BARS.exists():
++    if path is not None:
++        frame = pl.read_parquet(path)
++    elif BARS.exists():
+         frame = pl.read_parquet(BARS)
+     else:
+         frame = _download_bars(names)
+@@ -412,6 +414,22 @@ def _ask_model(
+             position_cap = (
+                 f"No single stock may exceed {next(iter(caps)):.0%} of portfolio value. "
+             )
++    portfolio_rules = ""
++    if users and all(user.get("fixed_cash_weight") == .20 for user in users):
++        portfolio_rules = ("At each fill, hold exactly 20% cash and invest exactly 80% in stocks. "
++                           "Each dollar bought or sold costs 5 basis points. ")
++    if users and all(user.get("max_cash_weight") == .20 for user in users):
++        portfolio_rules = "At the simulated fill, cash may not exceed 20% of portfolio value. "
++    if users and all("min_stock_weight" in user for user in users):
++        floors = {float(user["min_stock_weight"]) for user in users}
++        if len(floors) != 1:
++            raise ValueError("All profiles in this batch must share the stock exposure rule")
++        floor = floors.pop()
++        portfolio_rules = (
++            f"The hard cash limit is 20%. The stock weights you submit must sum to at least "
++            f"{floor:.10f} to leave a buffer for price drops. Pay 0.10% of the dollars "
++            "traded in stocks. Submit a feasible allocation including residual cash. "
++        )
+     fill_description = {
+         "open": "the target session's opening price",
+         "ohlc4": "the target session's simulated average price (open + high + low + close) / 4",
+@@ -440,6 +458,7 @@ def _ask_model(
+         + "Return target portfolio weights. Hold at most 5 ids. "
+         + "Weights are positive and sum to at most 1; "
+         + position_cap
++        + portfolio_rules
+         + "uninvested weight is cash. Fractional shares are allowed by the simulator. "
+         "Cash has zero return and zero high-low range. "
+         "The return goal is the target session's realized S&P 500 close-to-close return plus "
+@@ -453,6 +472,8 @@ def _ask_model(
+     )
+     messages: list[dict] = [{"role": "user", "content": prompt}]
+     retrieved: set[str] = set()
++    observed_rows: set[str] = set()
++    pending_rows: set[str] = set()
+     call_log: list[dict] = []
+     portfolios: list[dict] = []
+     submitted = False
+@@ -460,6 +481,9 @@ def _ask_model(
+     usage = {"requests": 0, "prompt_tokens": 0, "completion_tokens": 0, "cost": 0.0}
+     for _round in range(6):
+         response = _create_with_retry(client, messages)
++        # Only rows sent back in an actual follow-up request were visible to the model.
++        observed_rows.update(pending_rows)
++        pending_rows.clear()
+         usage["requests"] += 1
+         if response.usage is not None:
+             usage["prompt_tokens"] += int(response.usage.prompt_tokens or 0)
+@@ -485,6 +509,7 @@ def _ask_model(
+                 entry["weights_ok"] = ok and submission_weights_ok(arguments)
+             call_log.append(entry)
+             body = _tool_result(call.function.name, arguments, ok, reason, rows, index_stats)
++            pending_rows.update(row["symbol"] for row in body.get("rows", []))
+             if ok and call.function.name == "get_symbols":
+                 retrieved.update(canonical_symbol(symbol) for symbol in arguments["symbols"])
+             if ok and call.function.name == "screen":
+@@ -504,6 +529,7 @@ def _ask_model(
+             break
+     return portfolios, {
+         "retrieved": retrieved,
++        "observed_rows": observed_rows,
+         "calls": call_log,
+         "submitted": submitted,
+         "submitted_users": submitted_users,
+diff --git a/scripts/run_llm_portfolio_rebalance.py b/scripts/run_llm_portfolio_rebalance.py
+index eed3bfb5cb3cb0049703c866d3a99fd22506f88b..10ef134968b00d9a7db586d62e6a063c85f1af35 100644
+--- a/scripts/run_llm_portfolio_rebalance.py
++++ b/scripts/run_llm_portfolio_rebalance.py
+@@ -358,7 +358,18 @@ def _json_ready(value):
+
+
+ def main() -> None:
++    import importlib
++    import october_portfolio_study as october
+     parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--october-arm", choices=("A", "B0", "B"))
++    parser.add_argument("--study-month", default="2026-10", help="Calendar month for the matched account experiment, YYYY-MM")
++    parser.add_argument("--batch-dir", type=Path, help="Shared identity-checked conversation checkpoints within a study month")
++    parser.add_argument("--october-cash", choices=("free", "cap20", "exact20"), default="free")
++    parser.add_argument("--october-through", type=date.fromisoformat,
++                        help="Score a consecutive October prefix while research inputs are arriving")
++    parser.add_argument("--signal-panel", type=Path, help="Frozen premarket CSV for October B0 or B")
++    parser.add_argument("--portfolio-client", help="OpenAI-compatible metered client module:factory")
++    parser.add_argument("--portfolio-bars", type=Path, help="Native stock/index high, low and close parquet")
+     parser.add_argument("--starting-portfolios", type=int, default=10)
+     parser.add_argument("--days", type=int, default=3)
+     parser.add_argument("--capital", type=float, default=100_000.0)
+@@ -415,6 +426,22 @@ def main() -> None:
+         help="Resume file written after every day. Default: <output>.checkpoint.pkl",
+     )
+     args = parser.parse_args()
++    matched_execution = bool(args.october_arm and args.october_cash == "exact20")
++    execute_account = execute_open
++    if matched_execution:
++        from rosina_exact_cash import execute as execute_account, fixed_target
++    if args.october_arm:
++        if args.watchlists or args.forecast_config:
++            parser.error("October study reads the specified signal panel")
++        if args.output == ROOT / "runs/llm_portfolio_next_open.json":
++            parser.error("October study requires an explicit, arm-specific --output")
++        if not args.portfolio_client:
++            parser.error("October study requires the metered --portfolio-client")
++        args.arms = october.ARMS[args.october_arm]
++        study_sessions = october.month_sessions(TradingCalendar(), args.study_month)
++        args.days, args.starting_portfolios, args.seed = len(study_sessions), 1, 329
++        args.capital, args.max_position_weight = 100_000., .40
++        args.fill_price, args.end_session = "ohlc4", study_sessions[-1]
+     arms = tuple(arm.strip() for arm in args.arms.split(",") if arm.strip())
+     if not arms or any(arm not in ARMS for arm in arms) or len(set(arms)) != len(arms):
+         parser.error(f"--arms must be distinct names from {', '.join(ARMS)}")
+@@ -434,18 +461,20 @@ def main() -> None:
+         )
+
+     load_dotenv(ROOT / ".env", override=False)
+-    if not os.environ.get("OPENROUTER_API_KEY"):
++    if not args.portfolio_client and not os.environ.get("OPENROUTER_API_KEY"):
+         raise SystemExit("OPENROUTER_API_KEY is required")
+
+     users = user_grid()
+     allowed = pool_symbols()
+-    bars = _load_bars(allowed)
++    bars = _load_bars(allowed, path=args.portfolio_bars) if args.portfolio_bars else _load_bars(allowed)
+     index_names = list(INDEX_SYMBOLS.values())
+     symbols = [
+         column
+         for column in bars["close"].columns
+         if column not in {"session", *index_names}
+     ]
++    if args.october_arm and set(symbols) != allowed:
++        raise ValueError("October study needs all frozen S&P 100 stock histories")
+     sessions = bars["close"].get_column("session").to_list()
+     closes = bars["close"].select([*symbols, *index_names]).to_numpy().astype(float)
+     highs = bars["high"].select([*symbols, *index_names]).to_numpy().astype(float)
+@@ -456,11 +485,15 @@ def main() -> None:
+     if returns.shape[0] < LOOKBACK + args.days:
+         raise SystemExit("not enough sessions")
+
+-    client = OpenAI(
+-        api_key=os.environ["OPENROUTER_API_KEY"],
+-        base_url="https://openrouter.ai/api/v1",
+-        timeout=180,
+-    )
++    if args.portfolio_client:
++        module, factory = args.portfolio_client.split(":", 1)
++        client = getattr(importlib.import_module(module), factory)()
++    else:
++        client = OpenAI(
++            api_key=os.environ["OPENROUTER_API_KEY"],
++            base_url="https://openrouter.ai/api/v1",
++            timeout=180,
++        )
+     aliases = company_aliases(symbols)
+     reverse_aliases = {alias: symbol for symbol, alias in aliases.items()}
+     lists = {}
+@@ -468,7 +501,9 @@ def main() -> None:
+     archived_ranges = {}
+     forecaster = None
+     calendar = TradingCalendar()
+-    if args.watchlists:
++    if args.october_arm:
++        pass
++    elif args.watchlists:
+         if "llm_baseline_range" in arms:
+             parser.error("llm_baseline_range needs stored baselines; drop it with --watchlists")
+         lists, archived_ranges = _watchlists(args.watchlists, args.watchlist_policy)
+@@ -500,6 +535,19 @@ def main() -> None:
+     first_end = last_end - args.days + 1
+     if first_end < LOOKBACK:
+         parser.error("Insufficient history before the first decision")
++    october_panel = {}
++    if args.october_arm:
++        targets = return_sessions[first_end:last_end+1]
++        if list(targets) != study_sessions:
++            raise ValueError("Market input must cover all sessions of the selected calendar month")
++        if args.october_through:
++            if args.october_through not in targets:
++                parser.error("--october-through must be a trading day in the selected month")
++            args.days = targets.index(args.october_through) + 1
++            last_end = first_end + args.days - 1
++            args.end_session = args.october_through
++            targets = targets[:args.days]
++        october_panel = october.load_panel(args.signal_panel, args.october_arm, targets, allowed)
+     opens = _fill_prices(
+         symbols,
+         sessions[first_end + 1 : last_end + 2],
+@@ -566,6 +614,20 @@ def main() -> None:
+         "agent_research": args.agent_research,
+         "fill_price": args.fill_price,
+     }
++    if args.october_arm:
++        signature.update(
++            study_version=october.SIGNATURE,
++            forecast_values=october.digest(october_panel),
++            cash_policy=args.october_cash,
++            client=args.portfolio_client,
++            market_files=october.market_fingerprints(args.portfolio_bars),
++        )
++        if args.output.is_file():
++            existing = json.loads(args.output.read_text(encoding="utf-8"))
++            if october.digest(existing.get("october_signature")) != october.digest(signature):
++                raise ValueError(f"Existing output has a different signature: {args.output}")
++            print(f"Complete result already exists: {args.output}", flush=True)
++            return
+     start_offset = 0
+     if checkpoint.is_file():
+         saved = pickle.loads(checkpoint.read_bytes())
+@@ -623,6 +685,14 @@ def main() -> None:
+         def estimate_range(request):
+             decision_day = request["decision_day"]
+             session = request["session"]
++            if args.october_arm:
++                if args.october_arm == "A":
++                    return {"baseline": {}, "ranks": {}, "predicted_ranges": {}, "run_id": None}
++                entry = october_panel[str(session)]
++                if args.october_arm == "B0":
++                    return {"baseline": entry["ranges"], "ranks": {}, "predicted_ranges": {}, "run_id": None}
++                return {"baseline": {}, "ranks": entry["ranks"],
++                        "predicted_ranges": entry["ranges"], "run_id": None}
+             predicted = archived_ranges.get(decision_day, {})
+             baseline = {}
+             if forecaster is not None:
+@@ -763,17 +833,28 @@ def main() -> None:
+                     )
+                     for u in users[start : start + 10]
+                 ]
+-                return _ask_model(
+-                    client,
+-                    session,
+-                    index_stats,
+-                    signal_rows.get(arm, clean_rows),
+-                    profiles,
+-                    allowed_aliases,
+-                    {u["user"]: u["history"] for u in profiles},
+-                    range_signal=arm in signal_rows,
+-                    fill_price=args.fill_price,
+-                )
++                if args.october_arm and args.october_cash == "cap20":
++                    for profile in profiles:
++                        profile["max_cash_weight"] = .20
++                if matched_execution:
++                    for profile in profiles:
++                        profile["fixed_cash_weight"] = .20
++                model_rows = signal_rows.get(arm, clean_rows)
++
++                def request_batch():
++                    return _ask_model(
++                        client, session, index_stats, model_rows, profiles, allowed_aliases,
++                        {u["user"]: u["history"] for u in profiles},
++                        range_signal=arm in signal_rows, fill_price=args.fill_price,
++                    )
++
++                if not args.october_arm:
++                    return request_batch()
++                batch_parent = args.batch_dir or args.output.parent / (args.output.name + ".batches")
++                path = batch_parent / str(session)
++                identity = [signature["study_version"], args.portfolio_client, MODEL, args.fill_price,
++                            str(session), arm, args.october_cash, index_stats, model_rows, profiles]
++                return october.batch_answer(path / f"{arm}_{basket}_{start}.json", identity, request_batch)
+
+             # Conversations are independent within a day; accounts are executed below
+             # in a fixed order so the report does not depend on completion order.
+@@ -845,8 +926,16 @@ def main() -> None:
+                                     for s, v in weights.items()
+                                 }
+                             before = books[arm][key]
++                            pre_guard_weights = weights
++                            guard_reason = "none"
++                            if matched_execution:
++                                weights, guard_reason = fixed_target(before, weights, previous, seed_portfolio)
++                            if args.october_arm and args.october_cash == "cap20":
++                                weights, guard_reason = october.cash_guard(
++                                    before, weights, opening, seed_portfolio
++                                )
+                             alternatives = None
+-                            if arm in PAIRED_ARMS:
++                            if arm in PAIRED_ARMS and not args.october_arm:
+                                 current = {
+                                     reverse_aliases[item["symbol"]]: item["weight"]
+                                     for item in accounts[arm][key]["current_holdings"]
+@@ -861,7 +950,7 @@ def main() -> None:
+                                         (current.keys() | (weights or {}).keys())
+                                         & (history_ranges.keys() - forecast_ranges.keys())
+                                     )
+-                            state, filled, record = execute_open(
++                            state, filled, record = execute_account(
+                                 before,
+                                 weights,
+                                 previous,
+@@ -873,6 +962,9 @@ def main() -> None:
+                                 user,
+                             )
+                             books[arm][key] = state
++                            if (args.october_arm and args.october_cash == "cap20"
++                                    and record["cash_weight"] > .20 + 1e-12):
++                                raise ValueError(f"Cash cap not enforced at fill for {session} {uid}")
+                             record.update(
+                                 strategy=arm,
+                                 session=str(session),
+@@ -925,6 +1017,20 @@ def main() -> None:
+                                     alternatives, before, record, previous, opening, closing,
+                                     realized, index_return, index_range, user,
+                                 )
++                            if args.october_arm:
++                                comparison_rows[-1].update(
++                                    cash_guard=guard_reason,
++                                    native_target=pre_guard_weights,
++                                    executed_target=weights,
++                                    fill_stock_weights=filled,
++                                    starting_nav=record["starting_nav"],
++                                    execution_nav=record["execution_nav"],
++                                    closing_cash_weight=state["cash"]/record["closing_nav"],
++                                    closing_cash_dollars=state["cash"],
++                                    closing_shares=state["shares"],
++                                    raw_submission=decisions.get(uid),
++                                    batch_start=start,
++                                )
+                             if arm in histories:
+                                 holdings = [
+                                     {
+@@ -946,7 +1052,7 @@ def main() -> None:
+                                         volatility_hit=record["volatility_hit"],
+                                     )
+                                 )
+-                                if with_signal:
++                                if with_signal or args.october_arm:
+                                     record.update(
+                                         holdings=holdings,
+                                         account_before_trade=accounts[arm][key],
+@@ -957,15 +1063,16 @@ def main() -> None:
+                                         trailing_index_return=avg_return,
+                                         trailing_index_range=avg_range,
+                                     )
+-                                    batch_record["held"][uid] = [
+-                                        h["alias"] for h in holdings
+-                                    ]
++                                    if with_signal:
++                                        batch_record["held"][uid] = [
++                                            h["alias"] for h in holdings
++                                        ]
+                                     by_scenario[key].append(record)
+                                     total_return_hits += int(record["return_hit"])
+                                     total_volatility_hits += int(
+                                         record["volatility_hit"]
+                                     )
+-            if reference["baseline"]:
++            if reference["baseline"] and predicted_ranges:
+                 skill[str(session)] = forecast_scores(
+                     predicted_ranges, reference["baseline"], realized
+                 )
+@@ -1001,7 +1108,7 @@ def main() -> None:
+                 }
+             )
+         )
+-        partial.replace(checkpoint)
++        october.replace_checkpoint(partial, checkpoint)
+
+     results = []
+     for portfolio_index, seed_portfolio in enumerate(portfolios, start=1):
+@@ -1047,7 +1154,7 @@ def main() -> None:
+         "model": MODEL,
+         "horizon": "daily, continuous holdings across sessions",
+         "fractional_shares": True,
+-        "transaction_cost_rate": 0.0,
++        "transaction_cost_rate": .0005 if matched_execution else 0.0,
+         "cost_sensitivity_note": (
+             "record only: 0/5/10 bp charged on the dollars of every stock bought or sold; "
+             "accounts and the A/B headline still trade cost-free"
+@@ -1088,7 +1195,7 @@ def main() -> None:
+                 {"rank": rank, "symbol": symbol, "run_id": run}
+                 for rank, (symbol, run) in sorted(lists[day].items())
+             ]
+-            for day in sessions[first_end : first_end + args.days]
++            for day in sessions[first_end : first_end + args.days] if day in lists
+         },
+         "return_spreads": [user["excess_return"] for user in users],
+         "volatility_spreads": [user["extra_volatility"] for user in users],
+@@ -1103,7 +1210,20 @@ def main() -> None:
+         "results": results,
+     }
+     args.output.parent.mkdir(parents=True, exist_ok=True)
+-    args.output.write_text(json.dumps(payload, indent=2, default=_json_ready) + "\n")
++    if matched_execution:
++        payload["cost_sensitivity_note"] = "The continuous path pays 5bp per stock dollar traded. Other fees in the account rows are one-day sensitivities."
++    if args.october_arm:
++        payload.update(
++            october_signature=signature,
++            signal_arm=args.october_arm,
++            cash_rule=args.october_cash,
++            october_summary=october.summarize(comparison_rows),
++            watchlist_mode="supplied signal panel" if october_panel else "history only",
++            watchlist_source=str(args.signal_panel) if october_panel else None,
++        )
++        october.atomic_json(args.output, payload, default=_json_ready)
++    else:
++        args.output.write_text(json.dumps(payload, indent=2, default=_json_ready) + "\n")
+     checkpoint.unlink(missing_ok=True)
+     print(goal_table(strategy_comparison))
+     print(
+@@ -1116,7 +1236,7 @@ def main() -> None:
+     )
+     if payload["alternative_comparison"]:
+         print(alternative_table(payload["alternative_comparison"]))
+-    if payload["cost_sensitivity"]:
++    if payload["cost_sensitivity"] and not matched_execution:
+         print(cost_table(payload["cost_sensitivity"]))
+
+
+diff --git a/src/financial_strategy/adaptive/agents.py b/src/financial_strategy/adaptive/agents.py
+index 7b9c1d7ec4f1307740eb36f5ea85f734cd953279..39ed1fe13c4f747fc4fc69d95698e0cdbaf6995b 100644
+--- a/src/financial_strategy/adaptive/agents.py
++++ b/src/financial_strategy/adaptive/agents.py
+@@ -166,6 +166,8 @@ def verify_card_deterministic(
+     question: ResearchQuestion,
+     view: OpaqueToolView,
+     read_spans: list[dict] | None = None,
++    *,
++    exact_reads: bool = False,
+ ) -> list[str]:
+     """Validate references, exact visible spans, timestamps, entity, and fact numbers."""
+     issues: list[str] = []
+@@ -214,6 +216,8 @@ def verify_card_deterministic(
+             for read in read_spans
+         ):
+             issues.append("UNREAD_SOURCE")
++        elif exact_reads and span.model_dump() not in (read_spans or []):
++            issues.append("SOURCE_SPAN_MISMATCH")
+     if times and card.available_at < max(times):
+         issues.append("BACKDATED_AVAILABILITY")
+     if event_ids and card.event_id not in event_ids:
+@@ -314,12 +318,14 @@ class ResearchAgentSuite:
+         limits: Any = None,
+         *,
+         max_cards_per_assignment: int = 1,
++        exact_worker_reads: bool = True,
+     ) -> None:
+         self.client = client
+         self.view = view
+         self.memory = memory
+         self.limits = limits
+         self.max_cards_per_assignment = max_cards_per_assignment
++        self.exact_worker_reads = exact_worker_reads
+         self.plan_attempts: list[Any] = []
+         self.forecast_attempts: list[Any] = []
+         self.forecast_issues: list[dict] = []
+@@ -590,7 +596,9 @@ class ResearchAgentSuite:
+         observations: list[dict] = list(packet or [])
+         result.tool_traces.extend(observations)
+         read_spans: list[dict] = [
+-            p["result"]["span"] for p in observations if "span" in p["result"]
++            p["result"]["span"]
++            for p in observations
++            if "span" in p["result"] and (not self.exact_worker_reads or p.get("tool") == "read")
+         ]
+         previous_cards: list[InfoCard] = []
+         repair_issues: list[str] = []
+@@ -685,7 +693,7 @@ class ResearchAgentSuite:
+                 }
+                 result.tool_traces.append(trace)
+                 observations.append(trace)
+-                if "span" in output:
++                if "span" in output and (not self.exact_worker_reads or action.tool == "read"):
+                     read_spans.append(output["span"])
+                 continue
+             if not action.cards:
+@@ -703,7 +711,9 @@ class ResearchAgentSuite:
+                 card = action.cards[0].model_copy(deep=True)
+                 card.status = "pending"
+                 card.version = 2 if repaired else 1
+-                issues = verify_card_deterministic(card, question, self.view, read_spans)
++                issues = verify_card_deterministic(
++                    card, question, self.view, read_spans, exact_reads=self.exact_worker_reads
++                )
+                 if not issues and card.earnings_fields is not None:
+                     # Unsupported labels fall back to unknown before the semantic check.
+                     card.earnings_fields = check_earnings_fields(
+diff --git a/src/financial_strategy/adaptive/config.py b/src/financial_strategy/adaptive/config.py
+index c228072849a670d0ba92d04501caa193f9837a9b..77479ed30d2b28b0f72a63baf7524cbb1a3a4018 100644
+--- a/src/financial_strategy/adaptive/config.py
++++ b/src/financial_strategy/adaptive/config.py
+@@ -52,6 +52,8 @@ class AdaptiveSettings(BaseModel):
+     use_planner: bool = True
+     compact_research_prompts: bool = False
+     research_protocol: Literal["legacy", "guided", "packet"] = "legacy"
++    # Saved in config.yaml so an old completed run cannot mask the new worker protocol.
++    worker_citation_mode: Literal["exact_read"] = "exact_read"
+     candidate_method: Literal["volatility", "hybrid", "event_uncertainty"] = "volatility"
+     baseline_method: Literal[
+         "mean20", "mean5", "mean10", "median20", "ewma10", "market_score"
+diff --git a/src/financial_strategy/adaptive/models.py b/src/financial_strategy/adaptive/models.py
+index f6b96be43634f4ab332bf9cb62bed4f2ceacc331..a257c46a6158fe815872bd6c24dc4f733fc63d19 100644
+--- a/src/financial_strategy/adaptive/models.py
++++ b/src/financial_strategy/adaptive/models.py
+@@ -58,8 +58,8 @@ class ResearchQuestion(StrictModel):
+
+ class SourceSpan(StrictModel):
+     evidence_id: str = Field(min_length=1)
+-    start: int = Field(ge=0)
+-    end: int = Field(gt=0)
++    start: int = Field(ge=0, strict=True)
++    end: int = Field(gt=0, strict=True)
+     quote: str = Field(min_length=1)
+
+     @model_validator(mode="after")
+diff --git a/src/financial_strategy/adaptive/replay.py b/src/financial_strategy/adaptive/replay.py
+index 4e89be062f116909e3bb1c5b85f01dab51b05d49..ef354ebd6dcd31fa0fd7411b052ff27a249fcf2a 100644
+--- a/src/financial_strategy/adaptive/replay.py
++++ b/src/financial_strategy/adaptive/replay.py
+@@ -40,8 +40,9 @@ class RecordedValidationError(ValidationError):
+ class TapeClient:
+     is_replay = True
+
+-    def __init__(self, records):
++    def __init__(self, records, *, exact_worker_reads=True):
+         self.lock = Lock()
++        self.exact_worker_reads = exact_worker_reads
+         self.records = defaultdict(deque)
+         for record in records:
+             self.records[
+@@ -164,7 +165,11 @@ def replay_adaptive(run_dir: str | Path) -> list[dict]:
+         InfoCard.model_validate(row)
+         for row in json.loads((run_dir / "memory_initial.json").read_text())
+     ]
+-    tape = TapeClient(_jsonl(run_dir / "model_calls.jsonl"))
++    # Archived scripted/non-strict responses could cite a verified part of a read.
++    tape = TapeClient(
++        _jsonl(run_dir / "model_calls.jsonl"),
++        exact_worker_reads="worker_citation_mode" in config.adaptive.model_fields_set,
++    )
+     # A new audit is written under the original run's parent; the original is never modified.
+     config = config.model_copy(update={"output": {"runs_path": run_dir.parent}})
+     rebuilt_dir, rebuilt = run_adaptive(
+diff --git a/src/financial_strategy/adaptive/service.py b/src/financial_strategy/adaptive/service.py
+index 6525f622eee28e799fe5a4a2c1373ce21ebb8d4e..9ac4283e8cc5fe549bc48f3262f9b55f1ca39b7e 100644
+--- a/src/financial_strategy/adaptive/service.py
++++ b/src/financial_strategy/adaptive/service.py
+@@ -266,7 +266,10 @@ def _execute(
+             }
+         )
+     view.dispatch({"tool": "search", "arguments": {"scope": "macro", "query": "", "top_n": 8}})
+-    suite = ResearchAgentSuite(client, view, run_memory, config.adaptive)
++    suite = ResearchAgentSuite(
++        client, view, run_memory, config.adaptive,
++        exact_worker_reads=getattr(replay_base, "exact_worker_reads", True),
++    )
+     earnings_notes = {
+         item["symbol"]: (
+             f"baseline_range is the 20-session mean x{item['multiplier']:g}: earnings "
+@@ -655,7 +658,13 @@ def run_adaptive(
+     run_id = run_id or f"adaptive_{uuid4().hex[:16]}"
+     writer = RunWriter(Path(config.output["runs_path"]), run_id)
+     try:
+-        writer.write_yaml("config.yaml", config)
++        saved_config = config
++        if getattr(_replay_base, "exact_worker_reads", True) is False:
++            # Preserve the old admission contract when replaying a replay.
++            saved_config = config.model_dump(
++                mode="json", exclude={"adaptive": {"worker_citation_mode"}}
++            )
++        writer.write_yaml("config.yaml", saved_config)
+         if _replay_inputs is None:
+             source_root = config.data.universe.parent.parent
+             if (source_root / "provenance.json").is_file():
+diff --git a/src/financial_strategy/llm/client.py b/src/financial_strategy/llm/client.py
+index dd4e492b28d7fcffc7501dc890c63762cd250aa1..1bd15ee6c2fd688ecfa45420333701e895b7ac35 100644
+--- a/src/financial_strategy/llm/client.py
++++ b/src/financial_strategy/llm/client.py
+@@ -71,6 +71,8 @@ def request_hash(
+     prompt_version: str,
+     attempt_type: str,
+     max_tokens: int,
++    *,
++    worker_wire_version: str | None = None,
+ ) -> str:
+     import hashlib
+
+@@ -84,7 +86,9 @@ def request_hash(
+         "model_parameters": {"max_tokens": max_tokens},
+     }
+     if payload.get("_workflow") == "adaptive_range_v1" and schema.__name__ == "WorkerAction":
+-        request["model_parameters"]["worker_wire_version"] = WORKER_WIRE_VERSION
++        request["model_parameters"]["worker_wire_version"] = (
++            worker_wire_version or WORKER_WIRE_VERSION
++        )
+     if schema.__name__ == "CompanyAgentOutput":
+         request["model_parameters"]["company_wire_version"] = COMPANY_WIRE_VERSION
+     return hashlib.sha256(canonical_json(request)).hexdigest()
+@@ -153,6 +157,20 @@ class RecordedClient:
+             role_config.max_tokens,
+         )
+         path = self.config.recordings_path / f"{key}.json"
++        if (
++            not path.exists()
++            and payload.get("_workflow") == "adaptive_range_v1"
++            and schema.__name__ == "WorkerAction"
++        ):
++            # Read-only playback can still open recordings keyed by the previous wire contract.
++            old_key = request_hash(
++                role, payload, schema, self.config.model_for(role), role_config.prompt_version,
++                attempt_type, role_config.max_tokens,
++                worker_wire_version="single_action_grounded_v4",
++            )
++            old_path = self.config.recordings_path / f"{old_key}.json"
++            if old_path.is_file():
++                key, path = old_key, old_path
+         if not path.exists():
+             raise StrategyError(
+                 "RECORDED_RESPONSE_NOT_FOUND",
+@@ -268,12 +286,9 @@ class LiveClient:
+         )
+         adaptive_worker = (payload.get("_workflow") == "adaptive_range_v1"
+                            and schema.__name__ == "WorkerAction")
+-        observed_spans = [item["result"]["span"] for item in payload.get("observations", [])
+-                          if isinstance(item, dict) and isinstance(item.get("result"), dict)
+-                          and "span" in item["result"]]
+         wire_schema = (
+             worker_response_schema(
+-                schema, observed_spans, final_action=payload.get("final_action_required", False),
++                schema, final_action=payload.get("final_action_required", False),
+                 strict_tools="tool_contracts" in payload,
+             )
+             if adaptive_worker else closed_response_schema(schema)
+diff --git a/src/financial_strategy/llm/structured.py b/src/financial_strategy/llm/structured.py
+index 9d4e17f7f267568de2386ba3401312523c90214b..314d46edf08fe1b56489bef4f8785bbf4c488725 100644
+--- a/src/financial_strategy/llm/structured.py
++++ b/src/financial_strategy/llm/structured.py
+@@ -6,7 +6,7 @@ from copy import deepcopy
+
+ from pydantic import BaseModel
+
+-WORKER_WIRE_VERSION = "single_action_grounded_v4"
++WORKER_WIRE_VERSION = "single_action_static_v5"
+
+
+ COMPANY_WIRE_VERSION = "closed_company_v1"
+@@ -43,7 +43,8 @@ def worker_response_schema(
+
+     Strict provider schemas require all object fields to be declared and required.
+     Unused action arguments are nullable and removed by WorkerAction validation.
+-    Facts, source spans, and card validation are otherwise unchanged.
++    Older callers may pass read_spans. The wire stays static regardless of that
++    argument; worker citations are matched to actual reads before semantic verification.
+     """
+     body = deepcopy(schema.model_json_schema())
+     types = {
+@@ -80,25 +81,4 @@ def worker_response_schema(
+         body["properties"]["arguments"]["properties"]["top_n"].update(minimum=1, maximum=20)
+     if final_action:
+         body["properties"]["tool"]["enum"] = ["finish", "abstain"]
+-    if read_spans:
+-        # Bind citations to exact observations already returned by the read tool.
+-        # This prevents model-generated quote/offset variations without accepting
+-        # any new fact: domain and semantic verification still run afterwards.
+-        branches = []
+-        for span in read_spans:
+-            branches.append(
+-                {
+-                    "type": "object",
+-                    "additionalProperties": False,
+-                    "properties": {
+-                        key: {
+-                            "type": "integer" if key in {"start", "end"} else "string",
+-                            "enum": [span[key]],
+-                        }
+-                        for key in ("evidence_id", "start", "end", "quote")
+-                    },
+-                    "required": ["evidence_id", "start", "end", "quote"],
+-                }
+-            )
+-        body["$defs"]["SourceSpan"] = {"anyOf": branches}
+     return {"name": schema.__name__, "schema": body, "strict": True}

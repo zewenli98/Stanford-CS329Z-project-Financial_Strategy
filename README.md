@@ -87,6 +87,8 @@ The researcher extracts the source text, the verifier checks the evidence, the s
 
 ## Run the experiment and read the results
 
+For the manager and forecast ablations, cross-month comparisons with the 120-day two-stock rule, and commands to reproduce the paper figures, see the [experiment guide](research/EXPERIMENTS.md).
+
 Run these commands from the project root. The experiment requires Python 3.12+, `uv`, the local market and evidence archive at `data/2023-11-01_2026-10-30/`, and an `OPENROUTER_API_KEY` in the environment or the project’s `.env` file. Generate the earnings event index when preparing the archive for the first time.
 
 ```bash

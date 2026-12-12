@@ -1,0 +1,32 @@
+# Frozen inputs, provider ledgers and generated reports stay in the team's archive.
+local/
+local_runs/
+inputs/
+traces/
+*.parquet
+*.sqlite*
+*.db
+*.log
+*.pkl
+*.csv
+*.gz
+*.jsonl
+*.zip
+*.pdf
+*.png
+/trace_archive/
+/overleaf_update/
+/model_panel_october/e10/documents/
+/model_panel_october/**/*.json
+/model_panel_october/*.json
+/rosina_main_study/**/*.json
+/rosina_main_study/*.json
+!design.json
+
+# Published aggregate inputs used by the figure scripts.
+!/model_panel_october/e1/contrasts.csv
+!/model_panel_october/e2/paired_vs_manager.csv
+!/model_panel_october/e3/by_day.csv
+!/model_panel_october/e3/contrasts.csv
+!/model_panel_october/e10/native/history/summary.csv
+!/model_panel_october/month_pairs.csv

@@ -1,0 +1,16 @@
+{
+  "month": "2026-11",
+  "forecast": "Complete native B across all 100 stocks and 20 sessions, requiring the native manifest to verify all 11 prespecified research dates",
+  "managers": ["FDA_low", "FDA_beta", "Rosina_B", "low120_pair"],
+  "primary_protocol": "native_free_cash_0bp",
+  "fill": "OHLC4 with fractional shares and return from prior close through the fill",
+  "initial_book": "Identical five-stock basket and freely carried balances reset monthly",
+  "november_parameters": {"FDA_low": {"k": 4, "kappa": 0.5}, "FDA_beta": {"k": 2, "kappa": 0.5}},
+  "tuning_cutoff": "2026-07-15",
+  "comparisons": ["FDA_low versus Rosina_B", "FDA_beta versus Rosina_B", "FDA_low versus low120_pair", "FDA_beta versus low120_pair", "Rosina_B versus low120_pair"],
+  "primary_outcome": "joint target hit across 50 profiles within each paired trading date",
+  "secondary_outcomes": ["risk compliance", "return target hit", "daily portfolio return", "fill cash", "one-way turnover"],
+  "resampling": "E2 design. For 10000 draws seeded 329, sample full dates with replacement within each calendar month, keeping all profiles and strategies paired. Pool the date-weighted differences across 20 November dates and separately across all 149 dates in seven selected months. Also show month-equal joint effects, wins and losses.",
+  "historical_months": ["2025-06", "2025-10", "2025-12", "2026-08", "2026-09", "2026-10"],
+  "scope": "Post hoc extension started before the full November native panel or manager outcomes existed; earlier deterministic November controls and six-month results were already available. Only the native zero-cost free-cash manager is available in November."
+}

@@ -1,0 +1,8 @@
+# Archived registrations and transport checks hash raw file bytes.
+*.py text eol=lf
+e3/prepare.py text eol=crlf
+e10/native/alfred_export/fetch.py text eol=crlf
+design.json text eol=crlf
+e2/design.json text eol=lf
+e89/design.json text eol=lf
+e10/extended_allocators/design.json text eol=lf

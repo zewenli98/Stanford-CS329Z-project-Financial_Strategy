@@ -34,3 +34,6 @@ dist/
 /docs/assets/
 /docs/live-five-day-results.html
 /docs/adaptive-range-v1-overview.html
+
+# Reconstructed local experiment runtime and market inputs
+/tmp/rosina-optimization/
